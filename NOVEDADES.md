@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.8.0
+
+- **Conecta GitHub:** el panel nuevo «PRs» muestra los PRs del proyecto, abiertos y cerrados, con su conversación, sus cambios y sus pruebas.
+- **Crea un PR desde un chat:** cuando guardas los cambios en su rama, un botón la sube a GitHub y abre el PR. Antes puedes revisar el título, la descripción y la rama de destino.
+- **Trae un PR a tu carpeta:** cambia a su rama con un clic para probarlo.
+- **Tu clave queda en GitHub:** NexoADE usa `gh`, su programa oficial. Si aún no iniciaste sesión, puedes hacerlo desde la app con un código.
+
 ## 0.7.0
 
 - **Edita archivos en la app:** abre uno en Archivos y escribe. Tiene colores por lenguaje, números de línea, sangría automática, deshacer y Ctrl+S para guardar.

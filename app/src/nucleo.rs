@@ -164,6 +164,10 @@ pub struct Mision {
     #[serde(default)] pub sesion_director: Option<String>,
     /// La rama ya tiene un commit que la persona pidió guardar.
     #[serde(default)] pub guardado: bool,
+    /// PR de GitHub abierto con la rama de este chat.
+    #[serde(default)] pub pr: Option<u64>,
+    /// Todo lo guardado en la rama ya está en GitHub.
+    #[serde(default)] pub subido: bool,
     #[serde(default)] pub actualizada: u64,
     #[serde(default)] pub proyecto: Proyecto,
     /// El director está haciendo preguntas sobre una idea; todavía no se programa.
@@ -183,7 +187,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 #[derive(Serialize, Debug)]
 pub struct Rama { pub nombre: String, pub remota: bool, /** Abierta en otra copia de trabajo, así que Git no deja cambiarse a ella. */ pub ocupada: bool }
 #[derive(Serialize, Debug)]
-pub struct Repo { pub actual: Option<String>, pub ramas: Vec<Rama>, pub sin_commit: usize, pub delante: usize, pub detras: usize }
+pub struct Repo { pub actual: Option<String>, pub ramas: Vec<Rama>, pub sin_commit: usize, pub delante: usize, pub detras: usize, /** Su remoto `origin` es de GitHub. */ pub github: bool }
 
 /// Estado del repositorio, o nada si la carpeta no usa Git. No consulta al servidor remoto.
 pub fn repo(dir: &Path) -> Option<Repo> {
@@ -200,7 +204,8 @@ pub fn repo(dir: &Path) -> Option<Repo> {
     let sin_commit = git(dir, &["status", "--porcelain"]).map_or(0, |s| s.lines().count());
     let (delante, detras) = git(dir, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]).ok()
         .and_then(|s| { let mut n = s.split_whitespace().map(|x| x.parse().unwrap_or(0)); Some((n.next()?, n.next()?)) }).unwrap_or((0, 0));
-    Some(Repo { actual, ramas, sin_commit, delante, detras })
+    let github = git(dir, &["remote", "get-url", "origin"]).is_ok_and(|u| u.contains("github.com"));
+    Some(Repo { actual, ramas, sin_commit, delante, detras, github })
 }
 
 pub fn cambiar_rama(dir: &Path, rama: &str, crear: bool) -> Result<(), String> {
@@ -257,7 +262,7 @@ impl Corrida {
         if !proyecto.is_dir() { return Err("La carpeta del proyecto ya no existe.".into()); }
         let m = Mision { id: milis().to_string(), objetivo: String::new(), repo: proyecto.display().to_string(), rama: String::new(), worktree: None, base: String::new(),
             estado: Estado::Espera, t: 0.0, hay_cambios: false, observaciones: false, roles: vec![], notas: vec![], pases: vec![], mensajes: vec![],
-            acciones: vec![], sesion: None, sesion_director: None, guardado: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, relevos: vec![], guia: String::new() };
+            acciones: vec![], sesion: None, sesion_director: None, guardado: false, pr: None, subido: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, relevos: vec![], guia: String::new() };
         Ok(Self::cargar(m, datos, motor, avisar))
     }
 
@@ -650,12 +655,26 @@ impl Corrida {
         let _ = git(Path::new(&m.repo), &["worktree", "remove", &d.to_string_lossy()]);
         m.worktree = None;
         m.guardado = true;
+        m.subido = false;
         m.hay_cambios = false;
         m.observaciones = false;
         let (t, texto) = (m.t, format!("Cambios guardados en la rama `{0}`. Para traerlos a tu rama actual: `git merge {0}`", m.rama));
         m.mensajes.push(Mensaje { t, rol: "nexoade".into(), texto, alerta: false, ..Default::default() });
         (self.avisar)(&m);
         Ok(())
+    }
+
+    /// La rama guardada de este chat, si se puede subir a GitHub.
+    pub fn publicable(&self) -> Result<Mision, String> {
+        let m = self.foto();
+        if m.estado == Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
+        if !m.guardado || m.hay_cambios { return Err("Primero guarda los cambios en su rama.".into()); }
+        Ok(m)
+    }
+    pub fn anotar_pr(&self, pr: u64) {
+        let nuevo = self.cambiar(|m| { m.subido = true; m.pr.replace(pr) != Some(pr) });
+        let rama = self.foto().rama;
+        self.decir("nexoade", if nuevo { format!("El PR #{pr} está en GitHub, con la rama `{rama}`.") } else { format!("Los cambios nuevos ya están en el PR #{pr}.") }, false);
     }
 
     /// Borra el trabajo sin guardar. Los commits que ya se guardaron quedan en su rama.

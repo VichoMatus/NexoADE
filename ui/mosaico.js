@@ -1,16 +1,16 @@
 /* Mosaicos: cada panel ocupa un lugar que la persona puede mover, agrandar u ocultar.
    Hay una distribución por forma de ventana (ancha, alta o chica) y se elige sola.
    Un nodo es una hoja {v:[paneles],a:activo,c:cerrada} o una división {d:'fila'|'col',h:[nodos],t:[tamaños]}. */
-const PIEZAS={chat:['Chat',310,240],chats:['Historial',160,110],agentes:['Agentes',230,120],archivos:['Archivos',230,140],cambios:['Cambios',230,120]};
-const CABEZA=45,APOYO=['agentes','archivos','cambios'],FORMAS={ancha:'Horizontal',alta:'Vertical',chica:'Una a la vez'};
+const PIEZAS={chat:['Chat',310,240],chats:['Historial',160,110],agentes:['Agentes',230,120],archivos:['Archivos',230,140],cambios:['Cambios',230,120],prs:['PRs',230,140]};
+const CABEZA=45,APOYO=['agentes','archivos','cambios','prs'],FORMAS={ancha:'Horizontal',alta:'Vertical',chica:'Una a la vez'};
 const hoja=(...v)=>({v,a:v[0]}),division=d=>(...x)=>({d,h:x.map(p=>p[0]),t:x.map(p=>p[1])}),fila=division('fila'),col=division('col');
 const MODELOS={
   ancha:{'Clásica':()=>fila([hoja('chats'),16],[hoja('chat'),46],[hoja(...APOYO),38]),
-    'Mosaico':()=>fila([col([hoja('chats'),45],[hoja('archivos'),55]),22],[hoja('chat'),43],[col([hoja('agentes'),50],[hoja('cambios'),50]),35]),
-    'Código al centro':()=>fila([hoja('archivos','chats'),20],[hoja('cambios'),42],[col([hoja('chat'),62],[hoja('agentes'),38]),38])},
+    'Mosaico':()=>fila([col([hoja('chats'),45],[hoja('archivos'),55]),22],[hoja('chat'),43],[col([hoja('agentes'),50],[hoja('cambios','prs'),50]),35]),
+    'Código al centro':()=>fila([hoja('archivos','chats'),20],[hoja('cambios','prs'),42],[col([hoja('chat'),62],[hoja('agentes'),38]),38])},
   alta:{'Clásica':()=>col([fila([hoja('chats'),26],[hoja('chat'),74]),62],[hoja(...APOYO),38]),
-    'Mosaico':()=>col([hoja('chat'),48],[fila([hoja('agentes','chats'),50],[hoja('archivos'),50]),27],[hoja('cambios'),25]),
-    'Chat abajo':()=>col([hoja('cambios','archivos','agentes'),42],[fila([hoja('chats'),26],[hoja('chat'),74]),58])},
+    'Mosaico':()=>col([hoja('chat'),48],[fila([hoja('agentes','chats'),50],[hoja('archivos'),50]),27],[hoja('cambios','prs'),25]),
+    'Chat abajo':()=>col([hoja('cambios','archivos','agentes','prs'),42],[fila([hoja('chats'),26],[hoja('chat'),74]),58])},
   chica:{'Una a la vez':()=>hoja('chat','chats',...APOYO),'En dos partes':()=>col([hoja('chat','chats'),58],[hoja(...APOYO),42])}};
 
 /* Árbol: funciones sin interfaz */
@@ -45,7 +45,9 @@ function colocar(p,x,y,w,hh,sal={hojas:[],asas:[]},libre=false){if(p.vs){sal.hoj
 /* Estado */
 let forma=null,dist=null,activas=new Set,puestas=[],acomodando=false;
 function cargarDist(){const g=pref('distribucion')||{},ini=[...(pref('lado')===false?['chats']:[]),...(pref('panel')===false?APOYO:[])];dist={modo:FORMAS[g.modo]?g.modo:'auto'};
-  for(const f in FORMAS)dist[f]=valido(g[f]?.n)?{n:g[f].n,o:(g[f].o||[]).filter(v=>PIEZAS[v]&&v!=='chat')}:{n:Object.values(MODELOS[f])[0](),o:f==='chica'?[]:[...ini]}}
+  // Las distribuciones guardadas antes de que existiera el panel de PRs lo reciben junto a Cambios.
+  const alDia=n=>{try{if(!hojaDe(n,'prs'))hojaDe(n,'cambios').v.push('prs')}catch{}return n};
+  for(const f in FORMAS)dist[f]=valido(alDia(g[f]?.n))?{n:g[f].n,o:(g[f].o||[]).filter(v=>PIEZAS[v]&&v!=='chat')}:{n:Object.values(MODELOS[f])[0](),o:f==='chica'?[]:[...ini]}}
 const guardarDist=()=>pref('distribucion',dist);
 const deApoyo=()=>proyecto?[]:APOYO;
 const podada=f=>podar(dist[f].n,[...dist[f].o,...deApoyo()]);
@@ -55,7 +57,7 @@ function elegirForma(w,hh){if(dist.modo!=='auto')return dist.modo;
 const seVe=v=>activas.has(v);
 
 /* Interfaz */
-const EL={chats:$('lado'),chat:document.querySelector('main'),agentes:$('p-agentes'),archivos:$('p-archivos'),cambios:$('p-cambios')},cabezasEl=[],asasEl=[];
+const EL={chats:$('lado'),chat:document.querySelector('main'),agentes:$('p-agentes'),archivos:$('p-archivos'),cambios:$('p-cambios'),prs:$('p-prs')},cabezasEl=[],asasEl=[];
 const situar=(e,x,y,w,hh)=>Object.assign(e.style,{left:x+'px',top:y+'px',width:w+'px',height:hh+'px'});
 // Los elementos se reutilizan: si se crearan de nuevo, se perdería el arrastre o el clic a medias.
 function reserva(lista,i,crear){if(!lista[i]){lista[i]=crear(i);$('cuerpo').append(lista[i])}lista[i].hidden=false;return lista[i]}

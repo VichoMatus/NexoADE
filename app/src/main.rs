@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod abierto;
 mod archivos;
+mod github;
 mod motor;
 mod nucleo;
 mod otros;
@@ -26,6 +27,10 @@ struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<S
 
 impl App {
     fn buscar(&self, id: &str) -> Result<Arc<Corrida>, String> { self.misiones.lock().unwrap().get(id).cloned().ok_or_else(|| "Esa misión ya no existe.".into()) }
+    /// El director lee la carpeta del proyecto: cambiarla a mitad de un mensaje le mezclaría dos versiones.
+    fn quieto(&self, proyecto: &str) -> Result<(), String> {
+        if self.misiones.lock().unwrap().values().map(|c| c.foto()).any(|m| m.repo == proyecto && m.estado == nucleo::Estado::Viva) { Err("Hay agentes trabajando en este proyecto. Espera o detenlos antes de cambiar de rama.".into()) } else { Ok(()) }
+    }
 }
 
 /// Escribe en un temporal y renombra, para no dejar un archivo a medias.
@@ -78,10 +83,42 @@ fn repo(proyecto: String) -> Option<nucleo::Repo> { nucleo::repo(Path::new(&proy
 
 #[tauri::command(async)]
 fn cambiar_rama(app: State<App>, proyecto: String, rama: String, crear: bool) -> Result<(), String> {
-    // El director lee la carpeta del proyecto: cambiarla a mitad de un mensaje le mezclaría dos versiones.
-    if app.misiones.lock().unwrap().values().map(|c| c.foto()).any(|m| m.repo == proyecto && m.estado == nucleo::Estado::Viva) { return Err("Hay agentes trabajando en este proyecto. Espera o detenlos antes de cambiar de rama.".into()); }
+    app.quieto(&proyecto)?;
     nucleo::cambiar_rama(Path::new(&proyecto), &rama, crear)
 }
+
+#[tauri::command(async)]
+fn prs(proyecto: String, cerrados: bool) -> Result<github::Lista, github::Falla> { github::lista(Path::new(&proyecto), cerrados) }
+#[tauri::command(async)]
+fn ver_pr(proyecto: String, numero: u64) -> Result<github::Detalle, github::Falla> { github::detalle(Path::new(&proyecto), numero) }
+#[tauri::command(async)]
+fn traer_pr(app: State<App>, proyecto: String, numero: u64) -> Result<(), github::Falla> { app.quieto(&proyecto)?; github::traer(Path::new(&proyecto), numero) }
+#[tauri::command(async)]
+fn abrir_pr(proyecto: String, numero: u64) -> Result<(), String> { github::ver(Path::new(&proyecto), numero) }
+/// Publica en GitHub la rama guardada de un chat y abre su PR.
+#[tauri::command(async)]
+fn crear_pr(app: State<App>, id: String, titulo: String, cuerpo: String, base: String, borrador: bool) -> Result<u64, github::Falla> {
+    let c = app.buscar(&id)?;
+    let m = c.publicable()?;
+    let n = github::crear(Path::new(&m.repo), &github::Nuevo { rama: &m.rama, base: &base, titulo: &titulo, cuerpo: &cuerpo, borrador })?;
+    c.anotar_pr(n);
+    Ok(n)
+}
+#[tauri::command(async)]
+fn subir_pr(app: State<App>, id: String) -> Result<(), github::Falla> {
+    let c = app.buscar(&id)?;
+    let m = c.publicable()?;
+    let n = m.pr.ok_or_else(|| "Este chat aún no tiene un PR.".to_string())?;
+    github::subir(Path::new(&m.repo), &m.rama)?;
+    c.anotar_pr(n);
+    Ok(())
+}
+#[tauri::command(async)]
+fn conectar_github(h: AppHandle) -> Result<(), github::Falla> { github::conectar(|c| { let _ = h.emit("codigo", c); }) }
+#[tauri::command(async)]
+fn cancelar_github() { github::cancelar() }
+#[tauri::command(async)]
+fn abrir_codigo() -> Result<(), String> { github::abrir_codigo() }
 
 #[tauri::command]
 fn novedades() -> version::Version { version::novedades() }
@@ -286,11 +323,12 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
             // Sin esto, los agentes seguirían gastando con la app cerrada.
+            github::cancelar();
             app.state::<App>().misiones.lock().unwrap().values().for_each(|c| c.detener());
         });
 }
