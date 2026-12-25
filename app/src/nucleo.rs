@@ -851,6 +851,7 @@ mod pruebas {
 
     #[test]
     fn la_verificacion_devuelve_el_trabajo() {
+        if crate::prueba::sin_cajas() { return; }
         if crate::motor::en_path("bwrap").is_none() { return; }
         let (c, _) = montar("verifica", 0, false);
         let con = |orden: &str| { c.enviar("Añade", &roles_iniciales(), &Proyecto { notas: "NOTA".into(), verificar: orden.into(), ..Default::default() }, false, &[], vec![]).unwrap().join().unwrap(); c.foto() };

@@ -38,6 +38,14 @@ fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
 
 fn sueltos(dir: &Path) -> BTreeSet<PathBuf> { git(dir, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default().split('\0').filter(|s| !s.is_empty()).map(|s| dir.join(s)).collect() }
 
+/// Algunos contenedores, como el que compila en GitHub, no permiten abrir cajas.
+#[cfg(test)]
+pub fn sin_cajas() -> bool {
+    let no = !Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"]).status().is_ok_and(|e| e.success());
+    if no { eprintln!("AVISO: este sistema no permite abrir cajas con bwrap, así que esta prueba se salta."); }
+    no
+}
+
 /// Un error significa que no se pudo comprobar, no que el cambio esté malo.
 pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Control) -> Result<Resultado, String> {
     if en_path("bwrap").is_none() { return Err("Falta el programa bwrap, que NexoADE usa para correr la verificación sin riesgo.".into()); }
@@ -93,6 +101,7 @@ mod pruebas {
 
     #[test]
     fn corre_en_una_caja() {
+        if sin_cajas() { return; }
         if en_path("bwrap").is_none() { return; }
         let base = std::env::temp_dir().join(format!("nexoade-verificar-{}", std::process::id()));
         let (repo, datos) = (base.join("repo"), base.join("datos"));
