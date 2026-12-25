@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.8.1
+
+- **Pregunta por los PRs en el chat:** el Director ahora ve los de tu proyecto. Pídele la lista, o nombra uno por su número para que lea su conversación y sus cambios.
+- **Tablas:** las que escriben los agentes ahora se ven como tablas.
+
 ## 0.8.0
 
 - **Conecta GitHub:** el panel nuevo «PRs» muestra los PRs del proyecto, abiertos y cerrados, con su conversación, sus cambios y sus pruebas.

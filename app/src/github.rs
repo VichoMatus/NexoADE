@@ -129,6 +129,53 @@ fn recortar(mut d: String) -> (String, bool) {
     (d, true)
 }
 
+/// Si un mensaje habla de PRs, y los números que nombra.
+pub fn menciona(t: &str) -> (bool, Vec<u64>) {
+    let t = t.to_lowercase();
+    let palabras: Vec<&str> = t.split(|c: char| !c.is_alphanumeric() && c != '#').filter(|p| !p.is_empty()).collect();
+    let es = |p: &str| matches!(p, "pr" | "prs" | "pull");
+    let (mut habla, mut numeros) = (false, vec![]);
+    for (i, p) in palabras.iter().enumerate() {
+        // «PR 3», «PR #3», «PR3» y también «#3» suelto.
+        let junto = p.strip_prefix("pr").filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()));
+        habla |= es(p) || junto.is_some();
+        let tras = i > 0 && (es(palabras[i - 1]) || matches!(palabras[i - 1], "request" | "requests"));
+        let n = junto.or(p.strip_prefix('#')).or(if tras { Some(p) } else { None }).and_then(|n| n.parse().ok());
+        if let Some(n) = n { if !numeros.contains(&n) { numeros.push(n); } }
+    }
+    (habla, numeros)
+}
+
+fn corto(t: &str, max: usize) -> String { if t.chars().count() <= max { t.into() } else { t.chars().take(max).collect::<String>() + " [recortado]" } }
+
+fn renglon(p: &Pr) -> String {
+    let estado = match p.estado.as_str() { "MERGED" => "fusionado", "CLOSED" => "cerrado sin fusionar", _ if p.borrador => "borrador", _ => "abierto" };
+    let de = |e| p.pruebas.iter().filter(|x| x.estado == e).map(|x| x.nombre.as_str()).collect::<Vec<_>>();
+    let pruebas = if !de("mal").is_empty() { format!("fallan las pruebas {}", corto(&de("mal").join(", "), 200)) } else if !de("curso").is_empty() { "pruebas en curso".into() } else if !de("bien").is_empty() { "pruebas aprobadas".into() } else { "sin pruebas".into() };
+    let revision = match p.revision.as_str() { "APPROVED" => ", aprobado", "CHANGES_REQUESTED" => ", piden cambios", "REVIEW_REQUIRED" => ", falta revisión", _ => "" };
+    format!("#{} {} | {estado}, de {}, rama {} hacia {}, +{} -{}, {pruebas}{revision}, actualizado {}", p.numero, p.titulo, p.autor, p.rama, p.base, p.mas, p.menos, p.actualizado)
+}
+
+/// Lo que el director necesita para hablar de los PRs. Los agentes no entran a GitHub: NexoADE lee y se lo pasa como texto.
+pub fn para_director(dir: &Path, numeros: &[u64]) -> Result<String, Falla> {
+    let (a, c) = std::thread::scope(|s| { let c = s.spawn(|| lista(dir, true)); (lista(dir, false), c.join().unwrap()) });
+    let (a, c) = (a?, c?);
+    let renglones = |l: &Lista, max: usize| if l.prs.is_empty() { "Ninguno".to_string() } else { l.prs.iter().take(max).map(renglon).collect::<Vec<_>>().join("\n") };
+    let mut t = format!("Repositorio {}\n\nPRs abiertos:\n{}\n\nÚltimos PRs cerrados:\n{}", a.repo, renglones(&a, 50), renglones(&c, 15));
+    // Si hay uno solo abierto, preguntar por «el PR» es preguntar por ese.
+    let elegidos: Vec<u64> = if numeros.is_empty() && a.prs.len() == 1 { vec![a.prs[0].numero] } else { numeros.iter().copied().take(3).collect() };
+    for n in &elegidos {
+        t += &match detalle(dir, *n) {
+            Err(f) => format!("\n\nPR #{n}: no se pudo leer. {}", f.texto),
+            Ok(d) => {
+                let dichos = d.comentarios.iter().map(|c| format!("{} ({}{}): {}", c.autor, match c.tipo { "aprobo" => "aprobó", "pidio" => "pidió cambios", _ => "comentó" }, c.lugar.as_ref().map(|l| format!(" en {l}")).unwrap_or_default(), corto(&c.texto, 1500))).collect::<Vec<_>>().join("\n");
+                format!("\n\nDetalle del PR {}{}\n\nDescripción:\n{}\n\nConversación:\n{}\n\nCambios:\n{}", renglon(&d.pr), if d.choca { ", choca con la rama de destino" } else { "" }, corto(&d.cuerpo, 6000), if dichos.is_empty() { "Nadie ha comentado".into() } else { corto(&dichos, 10_000) }, d.diff.map_or("GitHub no los entregó".into(), |x| corto(&x, 60_000 / elegidos.len())))
+            }
+        };
+    }
+    Ok(t)
+}
+
 /// Cambia la carpeta de la persona a la rama del PR. Git se niega si perdería cambios sin commit.
 pub fn traer(dir: &Path, numero: u64) -> Result<(), Falla> { correr(gh(dir, &["pr", "checkout", &numero.to_string()]), None, 120).map(|_| ()) }
 
@@ -219,6 +266,12 @@ mod pruebas_ {
     }
 
     #[test]
+    fn nota_cuando_se_habla_de_prs() {
+        for (t, r) in [("puedes ver los pr que hay", (true, vec![])), ("Revisa el PR #3 y el pr 12.", (true, vec![3, 12])), ("mira PR7", (true, vec![7])), ("el pull request 4", (true, vec![4])), ("¿y el #5?", (false, vec![5])), ("la primera prueba dio 3", (false, vec![]))] { assert_eq!(menciona(t), r, "{t}"); }
+        assert_eq!(menciona("pr 99999999999999999999999"), (true, vec![]));
+    }
+
+    #[test]
     fn corta_entre_archivos() {
         let uno = format!("diff --git a/a b/a\n{}\n", "+ñ".repeat(MAX_DIFF / 4));
         let (d, r) = recortar(format!("{uno}{uno}"));
@@ -236,5 +289,6 @@ mod pruebas_ {
         let n = std::env::var("NEXOADE_PR").ok().and_then(|n| n.parse().ok()).unwrap_or(l.prs[0].numero);
         let x = detalle(Path::new(&d), n).unwrap();
         println!("{:?} choca={} ajeno={} comentarios={:?} diff={:?} recortado={}", x.pr, x.choca, x.ajeno, x.comentarios.iter().map(|c| (c.tipo, &c.lugar)).collect::<Vec<_>>(), x.diff.map(|d| d.len()), x.recortado);
+        println!("{}", corto(&para_director(Path::new(&d), &[n]).unwrap(), 3000));
     }
 }
