@@ -166,7 +166,7 @@ const RECOMENDADAS={ponytail:['DietrichGebert/ponytail','El cambio más pequeño
 const USOS={auto:'Cuando sirva',siempre:'Siempre',no:'Apagada'};
 let filtroSkills='';
 async function leerSkills(p=proyecto){if(!p)return;try{habilidades[p]=await invoke('skills_de',{proyecto:p});if(p===proyecto&&!$('cuerpo').hidden)contexto()}catch(e){console.error(e)}}
-async function verSkills(p){filtroSkills='';const cuerpo=h('div',{className:'skills'}),cuenta=h('span',{className:'tenue','aria-live':'polite'});
+async function verSkills(p){filtroSkills='';const cuerpo=h('div',{className:'skills'}),cuenta=h('p',{className:'nota','aria-live':'polite'});
   const contar=()=>{const v=habilidades[p]||[],n=u=>v.filter(s=>s.uso===u).length;cuenta.textContent=`Activas: ${n('auto')} a elección del Director y ${n('siempre')} siempre.`};
   const fila=s=>{const uso=h('select',{'aria-label':'Uso de '+s.nombre,onchange:intentar(async e=>{const antes=s.uso,c=ajustes.proyectos[p]={...base(),...ajustes.proyectos[p]},previas=c.skills;c.skills={...previas,[s.nombre]:e.target.value};
         try{await guardarAjustes();avisoError.hidden=true;s.uso=uso.value;uso.dataset.uso=s.uso;contar()}catch(x){c.skills=previas;uso.value=antes;throw x}})},...Object.entries(USOS).map(([k,t])=>h('option',{value:k},t)));uso.value=s.uso;uso.dataset.uso=s.uso;
@@ -174,16 +174,21 @@ async function verSkills(p){filtroSkills='';const cuerpo=h('div',{className:'ski
   const falta=([n,[repo,d]])=>h('li',{},h('div',{},h('strong',{},n),h('span',{className:'tenue'},d),h('span',{className:'orden'},'No la tienes. Para instalarla: ',h('code',{},`npx skills add ${repo} --skill ${n} -g`))));
   const grupo=(t,xs)=>xs.length?h('section',{},h('h2',{},t),h('ul',{className:'proveedores'},...xs)):null;
   const pinta=()=>{const v=habilidades[p]||[],q=filtroSkills.trim().toLowerCase(),ve=s=>!q||(s.nombre+' '+s.descripcion+' '+s.origen).toLowerCase().includes(q),r=s=>!s.del_proyecto&&s.nombre in RECOMENDADAS,x=v.filter(ve);
+    masivos.forEach(m=>{m.boton.textContent=m.texto+(q?' estas':' todas');m.boton.disabled=!x.some(m.cambia)});vistas=x;
     const grupos=[grupo('De este proyecto',x.filter(s=>s.del_proyecto).map(fila)),grupo('Recomendadas',[...x.filter(r).map(fila),...Object.entries(RECOMENDADAS).filter(([n,[,d]])=>!v.some(s=>s.nombre===n)&&ve({nombre:n,descripcion:d,origen:''})).map(falta)]),grupo('Instaladas en tu equipo',x.filter(s=>!s.del_proyecto&&!r(s)).map(fila))].filter(Boolean);
     cuerpo.replaceChildren(...(grupos.length?grupos:[h('p',{className:'tenue'},'Ninguna skill coincide con tu búsqueda.')]));contar()};
+  // Actúan sobre lo que se ve: con una búsqueda, solo sobre esos resultados.
+  let vistas=[];const masivo=(texto,uso,cambia)=>({texto,cambia,boton:h('button',{type:'button',className:'borde',onclick:intentar(async()=>{const xs=vistas.filter(cambia),c=ajustes.proyectos[p]={...base(),...ajustes.proyectos[p]},previas=c.skills;c.skills={...previas,...Object.fromEntries(xs.map(s=>[s.nombre,uso]))};
+    try{await guardarAjustes()}catch(e){c.skills=previas;throw e}avisoError.hidden=true;xs.forEach(s=>s.uso=uso);pinta()})})});
+  const masivos=[masivo('Activar','auto',s=>s.uso==='no'),masivo('Apagar','no',s=>s.uso!=='no')];
   const vista=h('div',{},h('input',{type:'search',className:'buscar',placeholder:'Buscar skills','aria-label':'Buscar skills',oninput:e=>{filtroSkills=e.target.value;pinta()}}),cuerpo);
-  pantalla(h('h1',{},'Skills de '+nombreDe(p)),h('p',{className:'tenue'},'Son guías que le enseñan al equipo a hacer bien una tarea. En cada pedido, el Director revisa primero las activas y elige las que sirven. También puedes pedir una escribiendo ',h('code',{},'/nombre'),' en el mensaje.'),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:salir},'Listo'),cuenta),vista);
+  pantalla(h('h1',{},'Skills de '+nombreDe(p)),h('p',{className:'tenue'},'Son guías que le enseñan al equipo a hacer bien una tarea. En cada pedido, el Director revisa las activas y elige hasta tres que sirvan. También puedes pedir una escribiendo ',h('code',{},'/nombre'),' en el mensaje.'),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:salir},'Listo'),...masivos.map(m=>m.boton)),cuenta,vista);
   pinta();await leerSkills(p);if(vista.isConnected&&!vista.contains(document.activeElement))pinta()}
 let revisando=false;
 // Copilot no dice si hay una sesión, y los modelos gratuitos de opencode envían el código a otros servicios: se conectan solo si la persona lo pide.
 const AVISOS={copilot:'Necesita tu plan de Copilot y haber iniciado sesión con copilot login.',opencode:'Los modelos gratuitos envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.'};
 let elegidosAhora=null;
-const enAjustes=()=>!$('pantalla').hidden&&!!$('pantalla').querySelector('.proveedores');
+const enAjustes=()=>!$('pantalla').hidden&&!!$('pantalla').querySelector('.proveedores')&&!$('pantalla').querySelector('.skills');
 async function buscarModelos(solo){revisando=true;const partes=['claude','codex','gemini','opencode','copilot','abiertos'],antes=catalogo||[],previa=j=>antes.filter(p=>partes.indexOf(p.id)===j||j===partes.length-1&&!partes.includes(p.id)),v=partes.map((x,j)=>solo&&x!==solo?previa(j):null);
   await Promise.all(partes.map(async(parte,i)=>{if(v[i])return;try{v[i]=await invoke('catalogo',{parte})}catch(e){v[i]=[];error(e)}
     // Mientras falta una parte se mantiene lo que ya se sabía de ella.

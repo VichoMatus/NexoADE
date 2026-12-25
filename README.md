@@ -25,7 +25,7 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
 - **Mosaicos:** acomoda a tu gusto el chat, los agentes, los archivos y los cambios en vivo. La distribución cambia sola entre ventana horizontal, vertical y chica.
 - **Visor de archivos:** abre PDF, imágenes, Excel, CSV, Word y PowerPoint dentro de la app, sin instalar nada más.
-- **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Eliges cuáles se usan en cada proyecto y, antes de cada pedido, el Director escoge las que sirven. Funcionan con cualquier modelo.
+- **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Antes de cada pedido, el Director escoge las que sirven. En cada proyecto puedes apagarlas o dejarlas siempre activas, de a una o todas juntas. Funcionan con cualquier modelo.
 - **Verificación:** si quieres, cada proyecto tiene un comando de pruebas que corre antes de mostrarte el cambio. Si falla, el trabajo vuelve a quien programa.
 - **Imágenes en el chat:** pega, arrastra o adjunta capturas para que el equipo las vea.
 - **Carpetas extra:** da acceso de solo lectura a otras carpetas. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.

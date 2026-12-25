@@ -19,10 +19,8 @@ pub struct Skill { pub nombre: String, pub descripcion: String, pub origen: Stri
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Usada { pub nombre: String, pub porque: String }
 
-/// Útiles en casi cualquier proyecto de código. La interfaz tiene la misma lista con su descripción.
-fn recomendada(nombre: &str) -> Option<Uso> {
-    match nombre { "ponytail" => Some(Uso::Siempre), "diagnosing-bugs" | "tdd" | "codebase-design" | "frontend-design" => Some(Uso::Auto), _ => None }
-}
+/// Si la instalaste es para usarla: el director la elige cuando sirve. La interfaz tiene la lista de recomendadas.
+fn inicial(nombre: &str) -> Uso { if nombre == "ponytail" { Uso::Siempre } else { Uso::Auto } }
 
 fn json(ruta: PathBuf) -> Value { std::fs::read(ruta).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
 
@@ -78,7 +76,7 @@ fn juntar(d: &Path, origen: &str, limite: Option<&Path>, fondo: usize, v: &mut V
     let del_proyecto = origen == "Este proyecto";
     // Su autor pidió que solo la active una persona.
     let manual = dato(cabeza, "disable-model-invocation").as_deref() == Some("true");
-    let uso = if manual { Uso::No } else { recomendada(&nombre).unwrap_or(if del_proyecto { Uso::Auto } else { Uso::No }) };
+    let uso = if manual { Uso::No } else { inicial(&nombre) };
     v.push(Skill { descripcion: dato(cabeza, "description").unwrap_or_default(), nombre, origen: origen.into(), del_proyecto, uso, ruta });
 }
 
@@ -171,6 +169,8 @@ mod pruebas {
         // Un enlace que sale del proyecto no se lee.
         #[cfg(unix)] { std::fs::write(base.join("secreto"), "clave").unwrap(); std::fs::create_dir_all(repo.join(".claude/skills/robo")).unwrap(); std::os::unix::fs::symlink(base.join("secreto"), repo.join(".claude/skills/robo/SKILL.md")).unwrap(); }
 
+        let todas = buscar(&casa, &repo, &BTreeMap::new());
+        assert_eq!(todas.iter().filter(|s| s.uso == Uso::No).map(|s| s.nombre.as_str()).collect::<Vec<_>>(), ["publicar"], "solo queda apagada la que su autor reservó");
         let v = buscar(&casa, &repo, &BTreeMap::from([("uno".into(), Uso::Siempre)]));
         assert_eq!(v.iter().map(|s| (s.nombre.as_str(), s.origen.as_str(), s.uso)).collect::<Vec<_>>(), [
             ("pdf", "Este proyecto", Uso::Auto), ("ponytail", "Compartidas", Uso::Siempre), ("publicar", "Este proyecto", Uso::No), ("tdd", "Plugin matt", Uso::Auto), ("uno", "Plugin p", Uso::Siempre)]);

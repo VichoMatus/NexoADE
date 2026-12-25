@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.6.1
+
+- **Tus skills se usan solas:** las que tienes instaladas ahora parten en «Cuando sirva», y el Director elige las que ayudan en cada pedido. Antes la mayoría partía apagada. Se respeta lo que ya hayas elegido.
+- **Todas de una vez:** botones para activar o apagar todas las skills, o solo las que encuentres al buscar.
+- **Corregido:** abrir las skills apenas inicia la app ya no te lleva a Ajustes.
+
 ## 0.6.0
 
 - **Más modelos:** Antigravity ahora muestra todos los suyos, también los de Claude. Además puedes conectar opencode, con modelos gratuitos, y GitHub Copilot.
