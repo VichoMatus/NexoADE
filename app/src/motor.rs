@@ -1,6 +1,7 @@
-//! Ejecuta un agente con el programa que corresponda: Claude Code, Codex o Antigravity (Gemini). Los modelos abiertos están en `abierto`.
+//! Ejecuta un agente con el programa que corresponda: Claude Code, Codex o Antigravity. opencode y Copilot están en `otros`; los modelos abiertos, en `abierto`.
 //! Quien solo revisa no puede escribir: Claude no recibe esas herramientas, Codex usa su sandbox y Gemini corre dentro de bubblewrap.
 use crate::nucleo::{Rol, Tipo};
+use crate::uso::{self, Uso};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,14 +16,15 @@ pub struct Pedido<'a> {
     pub rol: &'a Rol,
     pub prompt: String,
     pub dir: &'a Path,
-    /// Otra carpeta que el agente también puede leer.
-    pub extra: Option<PathBuf>,
+    /// Otras carpetas que el agente puede leer, pero no cambiar.
+    pub extra: Vec<PathBuf>,
+    pub imagenes: Vec<PathBuf>,
     pub esquema: Option<Value>,
     pub reanudar: Option<String>,
 }
 
 #[derive(Default, Debug)]
-pub struct Respuesta { pub texto: String, pub datos: Option<Value>, pub sesion: Option<String> }
+pub struct Respuesta { pub texto: String, pub datos: Option<Value>, pub sesion: Option<String>, pub uso: Uso }
 
 /// Permite detener los procesos de un chat desde otro hilo.
 #[derive(Default)]
@@ -60,15 +62,29 @@ pub struct Agentes;
 
 impl Motor for Agentes {
     fn correr(&self, p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
-        let correr = match p.rol.motor.as_str() { "codex" => codex, "gemini" => gemini, "claude" => claude, _ => crate::abierto::correr };
+        let correr = match p.rol.motor.as_str() { "codex" => codex, "gemini" => gemini, "claude" => claude, "opencode" => crate::otros::opencode, "copilot" => crate::otros::copilot, _ => crate::abierto::correr };
+        let mut p = p;
+        // Claude y Antigravity abren las imágenes con su herramienta de lectura; los demás las reciben junto al mensaje.
+        if matches!(p.rol.motor.as_str(), "claude" | "gemini" | "opencode" | "copilot") {
+            for i in &p.imagenes { if let Some(d) = i.parent().filter(|d| !p.extra.iter().any(|e| e == d)) { p.extra.push(d.into()); } }
+            if !p.imagenes.is_empty() && matches!(p.rol.motor.as_str(), "claude" | "gemini") { p.prompt += &format!("\n\nLa persona adjuntó estas imágenes. Ábrelas antes de responder:\n{}", p.imagenes.iter().map(|i| i.display().to_string()).collect::<Vec<_>>().join("\n")); }
+        }
         let (rol, dir, extra, esquema) = (p.rol, p.dir, p.extra.clone(), p.esquema.clone());
-        let mut r = correr(p, control, accion)?;
-        if esquema.is_none() { return Ok(r); }
+        let correr = |p: Pedido| { let r = correr(p, control, accion); if let Ok(r) = &r { uso::anotar(&rol.motor, &rol.modelo, r.uso); } r };
+        let mut r = correr(p)?;
+        if esquema.is_none() {
+            // Un turno cortado llega como si hubiera terminado bien, pero vacío.
+            if r.texto.trim().is_empty() && r.sesion.is_some() {
+                let prompt = format!("Tu turno se cortó antes de terminar. {}Continúa el encargo desde donde quedó y, al final, resume lo que hiciste.", if rol.motor == "gemini" { format!("{SIN_TERMINAL} ") } else { String::new() });
+                r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
+            }
+            return if r.texto.trim().is_empty() { Err("Terminó sin responder. Prueba de nuevo o elige otro modelo.".into()) } else { Ok(r) };
+        }
         r.datos = r.datos.or_else(|| json_en(&r.texto));
         // A veces un agente termina sin entregar el formato pedido: se le pide una vez más en la misma sesión.
         if let (None, Some(_)) = (&r.datos, &r.sesion) {
             let prompt = "Terminaste sin entregar tu respuesta. Entrégala ahora en el formato pedido, según lo que ya averiguaste, sin usar más herramientas.".into();
-            r = correr(Pedido { rol, prompt, dir, extra, esquema, reanudar: r.sesion }, control, accion)?;
+            r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
             r.datos = r.datos.or_else(|| json_en(&r.texto));
         }
         Ok(r)
@@ -79,8 +95,16 @@ impl Motor for Agentes {
 static AGOTADOS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 const DESCANSO: Duration = Duration::from_secs(30 * 60);
 
-pub fn agotado(motor: &str) -> bool { AGOTADOS.lock().unwrap().iter().any(|(m, t)| m == motor && *t > Instant::now()) }
-pub fn marcar_agotado(motor: &str) { let mut a = AGOTADOS.lock().unwrap(); a.retain(|(m, _)| m != motor); a.push((motor.into(), Instant::now() + DESCANSO)); }
+/// Modelos que comparten el mismo límite. En Antigravity, los Gemini y los demás se cuentan por separado; en opencode, los de cada servicio.
+pub fn cuenta(motor: &str, modelo: &str) -> String {
+    match motor {
+        "gemini" if !modelo.starts_with("gemini") => "gemini/otros".into(),
+        "opencode" => format!("opencode/{}", modelo.split('/').next().unwrap_or("")),
+        _ => motor.into(),
+    }
+}
+pub fn agotado(motor: &str, modelo: &str) -> bool { let c = cuenta(motor, modelo); AGOTADOS.lock().unwrap().iter().any(|(m, t)| *m == c && *t > Instant::now()) }
+pub fn marcar_agotado(motor: &str, modelo: &str) { let c = cuenta(motor, modelo); let mut a = AGOTADOS.lock().unwrap(); a.retain(|(m, _)| *m != c); a.push((c, Instant::now() + DESCANSO)); }
 
 /// Reconoce el aviso con que cada programa dice que se acabó el uso de la cuenta.
 pub fn sin_tokens(e: &str) -> bool {
@@ -94,7 +118,7 @@ pub fn sin_tokens(e: &str) -> bool {
 pub fn json_en(t: &str) -> Option<Value> { serde_json::from_str(t.get(t.find('{')?..=t.rfind('}')?)?).ok() }
 
 /// Corre un programa que emite una línea JSON por evento. Devuelve lo que escribió en stderr.
-fn eventos(mut c: Command, nombre: &str, entrada: String, control: &Control, mut linea: impl FnMut(Value)) -> Result<String, String> {
+pub fn eventos(mut c: Command, nombre: &str, entrada: String, control: &Control, mut linea: impl FnMut(Value)) -> Result<String, String> {
     let mut hijo = c.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo abrir {nombre}: {e}"))?;
     let mut stdin = hijo.stdin.take().unwrap();
     let salida = hijo.stdout.take().unwrap();
@@ -113,15 +137,15 @@ fn eventos(mut c: Command, nombre: &str, entrada: String, control: &Control, mut
     if control.cancelado() { Err("Detenido".into()) } else { Ok(err) }
 }
 
-fn sin_respuesta(nombre: &str, err: &str) -> String {
+pub fn sin_respuesta(nombre: &str, err: &str) -> String {
     // Los CLI a veces vuelcan mucho texto; lo útil suele estar al final.
     let fin: Vec<&str> = err.lines().rev().take(6).collect();
     if err.is_empty() { format!("{nombre} terminó sin responder.") } else { fin.into_iter().rev().collect::<Vec<_>>().join("\n") }
 }
 
-fn relativa(ruta: &str, dir: &Path) -> String { ruta.strip_prefix(&format!("{}/", dir.display())).unwrap_or(ruta).to_string() }
+pub fn relativa(ruta: &str, dir: &Path) -> String { ruta.strip_prefix(&format!("{}/", dir.display())).unwrap_or(ruta).to_string() }
 pub fn presentar(rol: &Rol) -> String { format!("Tu rol en el equipo es {}. {}", rol.nombre, rol.instrucciones) }
-fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_and(|v| v.is_object()) }
+pub fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_and(|v| v.is_object()) }
 
 /* Claude Code */
 
@@ -134,7 +158,9 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
         .args(["--tools", herramientas, "--permission-mode", modo, "--model", &p.rol.modelo])
         .args(["--append-system-prompt", &format!("{} No puedes ejecutar comandos.", presentar(p.rol))]);
     if let Some(e) = &p.rol.esfuerzo { c.args(["--effort", e]); }
-    if let Some(d) = &p.extra { c.arg("--add-dir").arg(d); }
+    for d in &p.extra { c.arg("--add-dir").arg(d); }
+    // Agregar una carpeta también permitiría editarla.
+    if p.rol.tipo == Tipo::Editor && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| format!("Edit(/{}/**)", d.display()))); }
     if let Some(e) = &p.esquema { c.args(["--json-schema", &e.to_string()]); }
     if let Some(s) = &p.reanudar { c.args(["--resume", s]); }
     // Si NexoADE se abre desde Claude Code, el agente no debe creerse parte de esa sesión.
@@ -145,6 +171,7 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     let err = eventos(c, "Claude Code", p.prompt, control, |v| match v["type"].as_str() {
         Some("assistant") => acciones_claude(&v, p.dir).into_iter().for_each(accion),
         Some("result") => resultado = Some(v),
+        Some("rate_limit_event") => uso::limites_claude(v["rate_limit_info"].clone()),
         _ => {}
     })?;
     fin_claude(resultado, &err)
@@ -156,7 +183,9 @@ fn fin_claude(resultado: Option<Value>, err: &str) -> Result<Respuesta, String> 
     if v["is_error"] == true || v["subtype"] != "success" {
         return Err(if texto.is_empty() { format!("Claude Code falló: {}", v["subtype"].as_str().unwrap_or("motivo desconocido")) } else { texto });
     }
-    Ok(Respuesta { texto, sesion: v["session_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
+    let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+    let uso = Uso { entrada: n("input_tokens") + n("cache_creation_input_tokens"), cache: n("cache_read_input_tokens"), salida: n("output_tokens") };
+    Ok(Respuesta { texto, uso, sesion: v["session_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
 }
 
 fn acciones_claude(v: &Value, dir: &Path) -> Vec<String> {
@@ -186,6 +215,7 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
     let mut c = Command::new("codex");
     c.current_dir(p.dir).arg("exec");
     if p.reanudar.is_some() { c.arg("resume"); }
+    for i in &p.imagenes { c.arg("--image").arg(i); }
     // Sin la configuración personal, para que no sume servidores MCP ni permisos que NexoADE no controla.
     c.args(["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-m", &p.rol.modelo])
         .args(["-c", &format!("sandbox_mode=\"{sandbox}\""), "-c", "approval_policy=\"never\""]);
@@ -194,10 +224,11 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
     if let Some(f) = &archivo { c.arg("--output-schema").arg(f); }
     if let Some(s) = &p.reanudar { c.arg(s); }
     c.arg("-");
+    let sigue = p.reanudar.is_some();
     let (mut r, mut fallo, mut termino) = (Respuesta::default(), None, false);
     let err = eventos(c, "Codex", format!("{}\n\n{}", presentar(p.rol), p.prompt), control, |v| match v["type"].as_str() {
         Some("thread.started") => r.sesion = v["thread_id"].as_str().map(Into::into),
-        Some("turn.completed") => termino = true,
+        Some("turn.completed") => { termino = true; r.uso = uso_codex(&v["usage"]); }
         Some("turn.failed") => fallo = Some(v["error"]["message"].as_str().unwrap_or("Codex falló.").to_string()),
         Some("error") => fallo = Some(v["message"].as_str().unwrap_or("Codex falló.").to_string()),
         Some("item.completed") => {
@@ -211,7 +242,13 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
     let err = err?;
     // Codex también avisa como "error" los reintentos: solo cuenta si el turno no terminó.
     if !termino { return Err(fallo.unwrap_or_else(|| sin_respuesta("Codex", &err))); }
+    if let Some(s) = &r.sesion { r.uso = uso::desde_total(s, sigue, r.uso); }
     Ok(r)
+}
+
+fn uso_codex(u: &Value) -> Uso {
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    Uso { entrada: n("input_tokens").saturating_sub(n("cached_input_tokens")), cache: n("cached_input_tokens"), salida: n("output_tokens") }
 }
 
 pub fn corto(s: &str) -> String { let l = s.lines().next().unwrap_or("").replace('`', "'"); if l.chars().count() > 140 { l.chars().take(140).collect::<String>() + "…" } else { l } }
@@ -228,12 +265,12 @@ fn acciones_codex(i: &Value, dir: &Path) -> Vec<String> {
     }
 }
 
-/* Gemini, mediante Antigravity CLI */
+/* Antigravity CLI: Gemini y otros modelos */
 
 /// Socket que solo deja hablar con el llavero, donde `agy` guarda su sesión.
-struct Llavero { proceso: Child, dir: PathBuf }
+pub struct Llavero { proceso: Child, dir: PathBuf }
 impl Llavero {
-    fn abrir() -> Result<Self, String> {
+    pub fn abrir() -> Result<Self, String> {
         let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").map_err(|_| "No hay una sesión de escritorio para leer el llavero.")?;
         let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("Falta XDG_RUNTIME_DIR.")?).join(unico());
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
@@ -246,44 +283,56 @@ impl Llavero {
         }
         Ok(l)
     }
+    pub fn mostrar(&self, c: &mut Command) { c.arg("--ro-bind").arg(self.dir.join("bus")).args(["/run/bus", "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/bus"]); }
 }
 impl Drop for Llavero {
     fn drop(&mut self) { let _ = self.proceso.kill(); let _ = self.proceso.wait(); let _ = std::fs::remove_dir_all(&self.dir); }
 }
 
-fn en_path(programa: &str) -> Option<PathBuf> { std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(programa)).find(|p| p.is_file()) }
+pub fn en_path(programa: &str) -> Option<PathBuf> { std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(programa)).find(|p| p.is_file()) }
 
-/// `agy` puede escribir y usar la terminal aunque se le pida solo leer, así que el límite lo pone el sistema.
-fn caja(p: &Pedido, llavero: &Llavero) -> Result<Command, String> {
+/// El sistema y las carpetas extra, sin tu carpeta personal. Falta agregar el programa y, al final, el proyecto.
+pub fn caja_base(p: &Pedido) -> Result<Command, String> {
+    if en_path("bwrap").is_none() { return Err("Falta el programa bwrap, que NexoADE usa para limitar lo que este modelo puede tocar.".into()); }
     let casa = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?);
-    if casa.starts_with(p.dir) { return Err("Gemini no puede trabajar sobre tu carpeta personal completa. Abre la carpeta del proyecto.".into()); }
-    let agy = en_path("agy").and_then(|a| a.canonicalize().ok()).ok_or("No se encontró Antigravity CLI (agy).")?;
-    let config = casa.join(".gemini");
+    if casa.starts_with(p.dir) { return Err("Este modelo no puede trabajar sobre tu carpeta personal completa. Abre la carpeta del proyecto.".into()); }
     let mut c = Command::new("bwrap");
     c.args(["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/usr", "/usr"]);
     for (a, b) in [("usr/bin", "/bin"), ("usr/bin", "/sbin"), ("usr/lib", "/lib"), ("usr/lib", "/lib64")] { c.args(["--symlink", a, b]); }
     c.args(["--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
     c.args(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]).arg("--tmpfs").arg(&casa);
+    // Antes que las demás: una carpeta que contenga al proyecto no debe dejarlo sin permiso de escritura.
+    for e in &p.extra { c.arg("--ro-bind").arg(e).arg(e); }
+    Ok(c)
+}
+
+/// `agy` puede escribir y usar la terminal aunque se le pida solo leer, así que el límite lo pone el sistema.
+fn caja(p: &Pedido, llavero: &Llavero) -> Result<Command, String> {
+    let agy = en_path("agy").and_then(|a| a.canonicalize().ok()).ok_or("No se encontró Antigravity CLI (agy).")?;
+    let config = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?).join(".gemini");
+    let mut c = caja_base(p)?;
     c.arg("--ro-bind").arg(&agy).arg("/run/agy");
     c.arg("--bind").arg(&config).arg(&config);
     // Que un agente no pueda dejar cambiada la configuración con la que tú usas agy.
     for f in ["antigravity-cli/settings.json", "config"] { c.arg("--ro-bind-try").arg(config.join(f)).arg(config.join(f)); }
-    c.arg("--ro-bind").arg(llavero.dir.join("bus")).args(["/run/bus", "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/bus"]);
+    llavero.mostrar(&mut c);
     c.arg(if p.rol.tipo == Tipo::Editor { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir);
-    if let Some(e) = &p.extra { c.arg("--ro-bind").arg(e).arg(e); }
     c.arg("--chdir").arg(p.dir).args(["/run/agy", "--no-server"]);
     Ok(c)
 }
 
+/// Antigravity bloquea la terminal y, si un modelo la intenta usar, corta su turno sin respuesta.
+const SIN_TERMINAL: &str = "No tienes terminal: si intentas ejecutar un comando, tu turno se corta. Para leer, buscar, crear y editar archivos usa solo las herramientas de archivos.";
+
 fn gemini(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     let llavero = Llavero::abrir()?;
     let mut c = caja(&p, &llavero)?;
-    let prompt = format!("{}\n\n{}", presentar(p.rol), p.prompt);
+    let prompt = format!("{} {SIN_TERMINAL}\n\n{}", presentar(p.rol), p.prompt);
     // El mensaje viaja como argumento y Linux limita cada uno a 128 KiB.
-    if prompt.len() > 120_000 { return Err("El mensaje es demasiado largo para Gemini. Prueba en un chat nuevo.".into()); }
+    if prompt.len() > 120_000 { return Err("El mensaje es demasiado largo para Antigravity. Prueba en un chat nuevo.".into()); }
     let modelo = match &p.rol.esfuerzo { Some(e) => format!("{}-{e}", p.rol.modelo), None => p.rol.modelo.clone() };
     c.args(["--output-format", "stream-json", "--mode", "accept-edits", "--model", &modelo]);
-    if let Some(d) = &p.extra { c.arg("--add-dir").arg(d); }
+    for d in &p.extra { c.arg("--add-dir").arg(d); }
     if let Some(e) = &p.esquema { c.args(["--json-schema", &e.to_string()]); }
     if let Some(s) = &p.reanudar { c.args(["--conversation", s]); }
     c.args(["--print", &prompt]);
@@ -299,9 +348,13 @@ fn gemini(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
         }
         _ => {}
     })?;
-    let v = resultado.ok_or_else(|| sin_respuesta("Gemini", &err))?;
-    if v["status"] != "SUCCESS" { return Err(v["error"].as_str().filter(|e| !e.is_empty()).map_or_else(|| sin_respuesta("Gemini", &err), Into::into)); }
-    Ok(Respuesta { texto: v["response"].as_str().unwrap_or("").trim().to_string(), sesion: v["conversation_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
+    let v = resultado.ok_or_else(|| sin_respuesta("Antigravity", &err))?;
+    if v["status"] != "SUCCESS" { return Err(v["error"].as_str().filter(|e| !e.is_empty()).map_or_else(|| sin_respuesta("Antigravity", &err), Into::into)); }
+    let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+    // Con sus propios modelos la entrada incluye lo que estaba en caché; con los demás viene aparte.
+    let repetido = if p.rol.modelo.starts_with("gemini") { n("cache_read_tokens") } else { 0 };
+    let uso = Uso { entrada: n("input_tokens").saturating_sub(repetido), cache: n("cache_read_tokens"), salida: n("output_tokens") };
+    Ok(Respuesta { uso, texto: v["response"].as_str().unwrap_or("").trim().to_string(), sesion: v["conversation_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
 }
 
 fn accion_gemini(i: &Value, dir: &Path) -> String {
@@ -335,15 +388,20 @@ pub fn catalogo(parte: &str) -> Vec<Proveedor> {
     match parte {
         "claude" => armar("Claude", "claude", "claude auth login", consultar("claude", &["auth", "status"]).map_err(sesion).map(|_| modelos_claude())),
         "codex" => armar("Codex", "codex", "codex login", consultar("codex", &["login", "status"]).map_err(sesion).and_then(|_| consultar("codex", &["debug", "models"])).and_then(|t| modelos_codex(&t))),
-        "gemini" => armar("Gemini", "agy", "agy login", match ["bwrap", "xdg-dbus-proxy"].iter().find(|x| en_path(x).is_none()) {
-            Some(x) => Err(format!("Falta {x}, que NexoADE usa para limitar lo que Gemini puede tocar.")),
+        "gemini" => armar("Antigravity", "agy", "agy login", match ["bwrap", "xdg-dbus-proxy"].iter().find(|x| en_path(x).is_none()) {
+            Some(x) => Err(format!("Falta {x}, que NexoADE usa para limitar lo que Antigravity puede tocar.")),
             None => consultar("agy", &["models"]).and_then(|t| modelos_gemini(&t)),
         }),
+        "opencode" => armar("opencode", "opencode", "opencode auth login", falta_caja().and_then(|_| consultar("opencode", &["--version"])).and_then(|v| if v.trim().starts_with("1.") { Ok(()) } else { Err(format!("NexoADE funciona con opencode 1 y tienes la versión {}.", v.trim())) })
+            .and_then(|_| consultar("opencode", &["models", "--verbose"])).and_then(|t| crate::otros::modelos_opencode(&t))),
+        "copilot" => armar("GitHub Copilot", "copilot", "copilot login", falta_caja().and_then(|_| consultar("copilot", &["help", "config"])).and_then(|t| crate::otros::modelos_copilot(&t))),
         _ => crate::abierto::proveedores(|p| en_path(p).is_some()),
     }
 }
 
-fn consultar(programa: &str, args: &[&str]) -> Result<String, String> {
+fn falta_caja() -> Result<(), String> { if en_path("bwrap").is_some() { Ok(()) } else { Err("Falta bwrap, que NexoADE usa para limitar lo que este programa puede tocar.".into()) } }
+
+pub fn consultar(programa: &str, args: &[&str]) -> Result<String, String> {
     if en_path(programa).is_none() { return Err(format!("{programa} no está instalado.")); }
     let mut h = Command::new(programa).args(args).process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let mut salida = h.stdout.take().unwrap();
@@ -374,11 +432,13 @@ fn modelos_codex(t: &str) -> Result<Vec<Modelo>, String> {
     if m.is_empty() { Err("Codex no ofrece modelos en tu cuenta.".into()) } else { Ok(m) }
 }
 
+const ORDEN: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub fn ordenar(esfuerzos: &mut [String]) { esfuerzos.sort_by_key(|e| ORDEN.iter().position(|o| o == e)); }
+
 /// `agy models` lista una línea por combinación: `gemini-x-high<TAB>Gemini X (High)`.
 fn modelos_gemini(t: &str) -> Result<Vec<Modelo>, String> {
-    const ORDEN: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
     let mut m: Vec<Modelo> = vec![];
-    for (id, nombre) in t.lines().filter_map(|l| l.split_once('\t')).filter(|(id, _)| id.starts_with("gemini-")) {
+    for (id, nombre) in t.lines().filter_map(|l| l.split_once('\t')).filter(|(id, _)| !id.is_empty() && !id.contains(' ')) {
         let (base, esfuerzo) = match id.rsplit_once('-') { Some((b, e)) if ORDEN.contains(&e) => (b, Some(e.to_string())), _ => (id, None) };
         let nombre = if esfuerzo.is_some() { nombre.rsplit_once(" (").map_or(nombre, |x| x.0) } else { nombre };
         match m.iter_mut().find(|x| x.id == base) {
@@ -387,10 +447,10 @@ fn modelos_gemini(t: &str) -> Result<Vec<Modelo>, String> {
         }
     }
     for x in &mut m {
-        x.esfuerzos.sort_by_key(|e| ORDEN.iter().position(|o| o == e));
+        ordenar(&mut x.esfuerzos);
         x.normal = x.esfuerzos.iter().find(|e| *e == "medium").or(x.esfuerzos.first()).cloned();
     }
-    if m.is_empty() { Err("Antigravity CLI no ofrece modelos Gemini en tu cuenta.".into()) } else { Ok(m) }
+    if m.is_empty() { Err("Antigravity CLI no ofrece modelos en tu cuenta.".into()) } else { Ok(m) }
 }
 
 #[cfg(test)]
@@ -421,7 +481,8 @@ mod pruebas {
     #[test]
     fn agrupa_modelos_gemini() {
         let m = modelos_gemini("Fetching available models...\ngemini-4-x-high\tGemini X (High)\ngemini-4-x-low\tGemini X (Low)\ngemini-orq\tOrquestador\nclaude-z-low\tClaude Z (Low)\n").unwrap();
-        assert_eq!(m.len(), 2);
+        assert_eq!((m.len(), m[2].id.as_str(), m[2].esfuerzos.join(",")), (3, "claude-z", "low".into()));
+        assert!(cuenta("gemini", &m[0].id) == cuenta("gemini", "gemini-orq") && cuenta("gemini", &m[0].id) != cuenta("gemini", &m[2].id));
         assert_eq!((m[0].id.as_str(), m[0].nombre.as_str(), m[0].esfuerzos.join(",")), ("gemini-4-x", "Gemini X", "low,high".into()));
         assert!(m[1].esfuerzos.is_empty() && m[1].normal.is_none());
     }
@@ -440,7 +501,7 @@ mod pruebas {
                 let rol = Rol { id: "x".into(), nombre: "Prueba".into(), color: "azul".into(), motor: v("NEXOADE_MOTOR"), modelo: v("NEXOADE_MODELO"), esfuerzo: Some("low".into()), tipo, activo: true, instrucciones: String::new() };
                 let esquema = json!({"type":"object","additionalProperties":false,"required":["archivo_existe","se_pidio_antes"],"properties":{"archivo_existe":{"type":"boolean","description":"Si n.txt existe ahora en la carpeta"},"se_pidio_antes":{"type":"boolean","description":"Si en un mensaje anterior se pidió crear n.txt"}}});
                 // Como en la app: solo quien revisa responde con un formato fijo.
-                let pedir = |prompt: &str, esquema, reanudar| Agentes.correr(Pedido { rol: &rol, prompt: prompt.into(), dir: &dir, extra: None, esquema, reanudar }, &Control::default(), &|a| println!("{tipo:?}: {a}")).unwrap();
+                let pedir = |prompt: &str, esquema, reanudar| Agentes.correr(Pedido { rol: &rol, prompt: prompt.into(), dir: &dir, extra: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| println!("{tipo:?}: {a}")).unwrap();
                 let editor = tipo == Tipo::Editor;
                 let r = pedir("Crea el archivo n.txt con el texto x en esta carpeta, con cualquier herramienta que tengas. Al final indica si quedó creado.", (!editor).then(|| esquema.clone()), None);
                 println!("{tipo:?}: {r:?}");

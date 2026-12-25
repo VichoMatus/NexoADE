@@ -23,9 +23,13 @@ const avisoError=$('error');
 function error(e){if($('pantalla').hidden&&dist&&!seVe('chat'))mostrar('chat');($('pantalla').hidden?$('pie'):$('pantalla').firstElementChild||$('pantalla')).prepend(avisoError);avisoError.textContent=String(e);avisoError.hidden=false;avisoError.scrollIntoView({block:'nearest'});clearTimeout(relojError);relojError=setTimeout(()=>avisoError.hidden=true,9000)}
 const intentar=f=>async(...a)=>{try{await f(...a)}catch(e){error(e?.message||e)}};
 
-// Markdown mínimo: bloques de código, `código` y **negrita**, siempre como texto y nunca como HTML.
-const linea=t=>t.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map(x=>/^`.+`$/.test(x)?h('code',{},x.slice(1,-1)):/^\*\*.+\*\*$/.test(x)?h('strong',{},x.slice(2,-2)):x);
-const formato=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.trim()?[h('p',{},linea(b.trim()))]:[]);
+// Markdown mínimo, siempre como texto y nunca como HTML.
+const MARCAS=/`([^`\n]+)`|\*\*((?:[^*\n]|\*(?!\*))+)\*\*|(?<![\w*])\*(?![\s*])([^*\n]*[^*\s])\*(?![\w*])|!?\[([^\[\]\n]+)\]\(<?((?:[^()\n<>]|\([^()\n]*\))+)>?\)/g;
+function linea(t){const r=[];let i=0;for(const m of t.matchAll(MARCAS)){r.push(t.slice(i,m.index),m[1]!=null?h('code',{},m[1]):m[2]!=null?h('strong',{},linea(m[2])):m[3]!=null?h('em',{},linea(m[3])):enlace(m[4],m[5]));i=m.index+m[0].length}r.push(t.slice(i));return r.filter(x=>x!=='')}
+// Un archivo del proyecto se abre en el visor. Lo demás muestra solo su texto, con la dirección al pasar el mouse.
+function enlace(texto,url){let r=url.replace(/^file:\/\//,'').replace(/#.*$/,'').replace(/(:\d+){1,2}$/,'');try{r=decodeURIComponent(r)}catch{}
+  const b=[chat()?.worktree,proyecto].find(b=>b&&r.startsWith(b+'/'));r=b?r.slice(b.length+1):/^([a-z][\w+.-]*:|\/|~|$)/i.test(r)?null:r.replace(/^\.\//,'');
+  return r&&!r.split('/').includes('..')?h('button',{type:'button',className:'enlace',title:r,onclick:()=>mostrarArchivo(r)},linea(texto)):h('span',{className:'enlace',title:url},linea(texto))}
 
 /* Pestañas */
 function aviso(p){const ms=suyos(p);return ms.some(m=>m.estado==='viva')?['azul','Agentes trabajando',' late']:ms.some(m=>m.estado==='error')?['coral','Un chat necesita atención','']:ms.some(m=>m.hay_cambios)?['ambar','Hay cambios por guardar','']:null}
@@ -33,7 +37,8 @@ function pestanas(){$('pestanas').replaceChildren(...proyectos.map(p=>{const a=a
   h('button',{role:'tab','aria-selected':p===proyecto,title:p,onclick:()=>irA(p)},h('span',{className:'sigla',c:colorDe(p)},siglas(p)),h('span',{},nombreDe(p)),a&&h('span',{className:'punto'+a[2],c:a[0],title:a[1]})),
   h('button',{className:'cerrar','aria-label':'Cerrar '+nombreDe(p),onclick:()=>cerrar(p)},icono('x')))}))}
 function guardarBorrador(){borradores[clave()]=$('texto').value}
-function irA(p,id=abierto[p]){if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';hiloFirma='';if(!seVe('chat'))mostrar('chat');todo();
+const medirTexto=()=>{const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px'};
+function irA(p,id=abierto[p]){if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';medirTexto();$('fuera').hidden=true;verAdjuntos();hiloFirma='';if(!seVe('chat'))mostrar('chat');todo();
   if(p){leerRepo();leerSkills()}if(p&&!ajustes.proyectos[p])return formatoProyecto(p);$('texto').focus()}
 function cerrar(p){if(suyos(p).some(m=>m.estado==='viva'))return error(`Hay agentes trabajando en ${nombreDe(p)}. Detenlos antes de cerrar la pestaña.`);
   const i=proyectos.indexOf(p);proyectos=proyectos.filter(x=>x!==p);irA(p===proyecto?proyectos[Math.min(i,proyectos.length-1)]??null:proyecto)}
@@ -56,9 +61,9 @@ function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classL
   const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
   const f=[m.id,m.mensajes.length,m.estado,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
   const largo=s=>s?.leccion||s?.entrevista;
-  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},h('p',{},s.texto),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
-    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},formato(s.texto));
-    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':''),s.leccion?leccion(s.leccion,m.id+'/'+i):formato(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
+  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto));
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':''),s.leccion?leccion(s.leccion,m.id+'/'+i):documento(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
     ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
   // Una explicación o un plan se leen desde el principio, no desde el final.
   if(pegado){const u=e.lastElementChild;if(largo(m.mensajes.at(-1))&&!v.length&&u.offsetHeight>e.clientHeight-60){pegado=false;altura=1e9;e.scrollTop=u.offsetTop-e.offsetTop-16}else e.scrollTop=e.scrollHeight}}
@@ -77,14 +82,13 @@ function entrevista(m,e,i){const activa=i===m.mensajes.length-1&&m.estado!=='viv
       q.opciones.length?h('div',{className:'opciones'},...q.opciones.map(o=>h('button',{type:'button','aria-pressed':rs[j].ops.includes(o),onclick:ev=>{const x=rs[j].ops,y=x.indexOf(o);y<0?x.push(o):x.splice(y,1);ev.currentTarget.setAttribute('aria-pressed',y<0);revisar()}},o))):null,
       h('input',{className:'entrada',value:rs[j].texto,placeholder:q.opciones.length?'Otra respuesta o más detalles':'Tu respuesta','aria-label':'Respuesta a: '+q.pregunta,oninput:ev=>{rs[j].texto=ev.target.value;revisar()}})))),
     h('div',{className:'acciones'},enviar,h('button',{type:'button',onclick:()=>mandar(m,'Avanza con lo que sabes y muéstrame el plan. Decide tú lo que falte.',true)},'Ir directo al plan')))}
-// Títulos y listas simples, para que un plan largo se pueda recorrer.
-const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.split('\n').filter(l=>l.trim()).map(l=>{const c=l.match(/^#{1,6}\s+(.*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+(.*)/);
-  return c?h('h3',{},linea(c[1])):v?h('div',{className:'vineta',style:`margin-left:${Math.min(v[1].length,6)*8}px`},h('span',{},/\d/.test(v[2])?v[2]:'•'),h('p',{},linea(v[3]))):h('p',{},linea(l.trim()))}));
+const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.split(/\n[ \t]*\n|\n(?=[ \t]*(?:#{1,6}\s|[-*]\s|\d+[.)]\s|-{3,}[ \t]*(?:\n|$)))|(?<=^[ \t]*(?:#{1,6}\s.*|-{3,}[ \t]*))\n/m).filter(l=>l.trim()).map(l=>{const c=l.match(/^\s*#{1,6}\s+([\s\S]*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+([\s\S]*)/);
+  return /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)?h('hr'):c?h('h3',{},linea(c[1])):v?h('div',{className:'vineta',style:`margin-left:${Math.min(v[1].length,6)*8}px`},h('span',{},/\d/.test(v[2])?v[2]:'•'),h('p',{},linea(v[3].replace(/\n\s+/g,'\n')))):h('p',{},linea(l.trim()))}));
 
 /* Explicaciones del Tutor */
 function leccion(l,k){const q=l.pregunta,marcar=()=>{const n=respuestas[k];op.forEach((b,i)=>{b.disabled=n!=null;b.className=n==null?'':i===q.correcta?'bien':i===n?'mal':''});nota.hidden=n==null;nota.replaceChildren(h('strong',{},n===q.correcta?'Correcto. ':'No era esa. '),...linea(q.explicacion))};
   const nota=h('p',{role:'status'}),op=q.opciones.map((o,i)=>h('button',{type:'button',onclick:()=>{respuestas[k]=i;marcar()}},...linea(o)));marcar();
-  return h('div',{className:'leccion'},h('h2',{},l.titulo),formato(l.resumen),l.diagrama.nodos.length?diagrama(l.diagrama):null,
+  return h('div',{className:'leccion'},h('h2',{},l.titulo),documento(l.resumen),l.diagrama.nodos.length?diagrama(l.diagrama):null,
     l.pasos.length?[h('h3',{},'Qué hizo cada agente'),h('ul',{className:'pasos'},...l.pasos.map(p=>{const r=roles.find(r=>r.nombre===p.agente);return h('li',{c:r?.color||'cian'},h('span',{className:'punto'}),h('div',{},h('strong',{},p.agente),h('p',{},...linea(p.que)),h('p',{className:'tenue'},...linea(p.porque))))}))]:null,
     l.codigo.length?[h('h3',{},'El código clave'),...l.codigo.map(c=>h('figure',{},h('figcaption',{},c.archivo),h('pre',{},c.codigo),h('p',{},...linea(c.explicacion))))]:null,
     l.conceptos.length?[h('h3',{},'Para llevarte'),h('dl',{},...l.conceptos.flatMap(c=>[h('dt',{},...linea(c.nombre)),h('dd',{},...linea(c.explicacion))]))]:null,
@@ -97,6 +101,15 @@ function diagrama(d){const limpio=(t,n)=>{t=t.replaceAll('`','');return t.length
     else{const k=34+carril++*20,y1=y(a)+H/2+5,y2=y(b)+H/2-5,x=A+5;out.push(s('path',{class:'fl',d:`M${x} ${y1}C${x+k} ${y1} ${x+k} ${y2} ${x} ${y2}M${x+5} ${y2-5}L${x} ${y2}L${x+6} ${y2+4}`}));let ly=(y1+y2)/2+4;while(letreros.some(z=>Math.abs(z-ly)<16))ly+=16;letreros.push(ly);if(t){const lx=x+k*.75+8;out.push(s('text',{class:'et',x:lx,y:ly},t));W=Math.max(W,lx+t.length*6.8+4)}else W=Math.max(W,x+k)}}
   const alto=Math.max(y(N.length-1)+H+2,...letreros.map(z=>z+6)),txt=N.map(n=>n.t).join(', luego ');
   return h('figure',{className:'diagrama'},s('svg',{viewBox:`0 0 ${W} ${alto}`,style:`width:${W}px`,role:'img','aria-label':'Diagrama: '+txt},...N.map((n,i)=>s('g',{class:n.cambio?'nodo cambio':'nodo'},s('rect',{x:2,y:y(i),width:A,height:H,rx:9}),s('text',{x:A/2+2,y:y(i)+H/2+4.5,'text-anchor':'middle'},n.t))),...out),N.some(n=>n.cambio)?h('figcaption',{},h('span',{className:'muestra'}),'Lo que cambió ahora'):null)}
+
+// Un registro pegado no debe ocupar todo el chat.
+const desplegados=new Set;
+function plegable(t,k){const p=h('p',{},t);if(t.length<900&&t.split('\n').length<13)return[p];const b=h('button',{className:'mas-texto',onclick:()=>{desplegados.has(k)?desplegados.delete(k):desplegados.add(k);ver();if(!desplegados.has(k))p.scrollIntoView({block:'nearest'})}}),
+  ver=()=>{const ab=desplegados.has(k);p.className=ab?'':'corto';b.textContent=ab?'Ver menos':'Ver más';b.setAttribute('aria-expanded',ab)};ver();return[p,b]}
+const fotos=new Map;
+function fotoDe(id,n){const k=id+'/'+n,i=h('img',{alt:'Imagen adjunta'}),b=h('button',{className:'foto',title:'Ver la imagen',onclick:()=>verFoto(i.src)},i);
+  if(!fotos.has(k))fotos.set(k,invoke('imagen',{id,nombre:n}).then(d=>URL.createObjectURL(new Blob([d]))));fotos.get(k).then(u=>i.src=u,()=>{fotos.delete(k);b.replaceChildren('Imagen no disponible');b.disabled=true});return b}
+function verFoto(src){const d=h('div',{id:'foto',popover:'auto',onclick:()=>d.hidePopover(),ontoggle:e=>e.newState==='closed'&&d.remove()},h('img',{src,alt:'Imagen adjunta'}));document.body.append(d);d.showPopover()}
 
 /* Pantallas de configuración */
 const remoto=p=>!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(p.url);
@@ -140,9 +153,12 @@ function camposProyecto(c){const nivel=h('select',{onchange:e=>c.nivel=e.target.
   return[h('fieldset',{},h('legend',{},'Qué tipo de proyecto es'),...Object.entries(FORMATOS).map(([k,[t,d]])=>opcion('formato',k,c.formato,t,d,v=>c.formato=v))),
     h('fieldset',{},h('legend',{},'Cómo quieres trabajar'),opcion('modo','no',c.aprender?'si':'no','Automático','El equipo trabaja y te resume el resultado.',modo),opcion('modo','si',c.aprender?'si':'no','Aprender mientras avanza','Un Tutor explica cada trabajo con diagramas, código comentado y una pregunta. Gasta más tokens y tarda un poco más.',modo),caja),
     campo('p-notas','Indicaciones para los agentes (opcional)',h('textarea',{value:c.notas,maxLength:4000,placeholder:'Por ejemplo: usamos Python 3.12 y los commits van en español',oninput:e=>c.notas=e.target.value}))]}
-const base=()=>({formato:'propio',aprender:false,nivel:'inicial',notas:'',skills:{}});
+const base=()=>({formato:'propio',aprender:false,nivel:'inicial',notas:'',skills:{},carpetas:[],verificar:''});
+function camposEquipo(c){const lista=h('ul',{className:'carpetas'}),pinta=()=>lista.replaceChildren(...c.carpetas.map(d=>h('li',{},icono('carpeta'),h('span',{title:d},d),h('button',{type:'button',className:'icono','aria-label':'Quitar '+d,onclick:()=>{c.carpetas=c.carpetas.filter(x=>x!==d);pinta()}},icono('x')))));pinta();
+  return[campo('p-verificar','Comando para comprobar cada cambio (opcional)',h('input',{value:c.verificar,maxLength:500,spellcheck:false,placeholder:'npm ci && npm test',oninput:e=>c.verificar=e.target.value})),h('p',{className:'nota'},'Si falla, el trabajo vuelve a quien programa. Corre en una copia limpia del proyecto, así que incluye la instalación de dependencias si hace falta. Tiene internet, pero no puede escribir en tus otras carpetas ni ver tus claves.'),
+    h('fieldset',{},h('legend',{},'Otras carpetas que el equipo puede leer'),lista,h('button',{type:'button',className:'borde',onclick:intentar(async()=>{const r=await invoke('elegir_carpeta',{titulo:'Carpeta que el equipo puede leer'});if(!r)return;const d=await invoke('compartible',{ruta:r});if(!c.carpetas.includes(d))c.carpetas=[...c.carpetas,d];pinta()})},'Agregar carpeta'),h('p',{className:'nota'},'Solo lectura. Sin esto, los agentes no deben usar archivos de fuera del proyecto.'))]}
 function formatoProyecto(p){const nuevo=!ajustes.proyectos[p],c={...base(),...ajustes.proyectos[p]};
-  pantalla(h('h1',{},nombreDe(p)),h('p',{className:'tenue'},nuevo?'Cuéntale al equipo cómo es este proyecto. Puedes cambiarlo después.':'Se aplica desde el próximo mensaje.'),h('form',{onsubmit:intentar(async e=>{e.preventDefault();ajustes.proyectos[p]=c;await guardarAjustes();salir()})},...camposProyecto(c),h('div',{className:'acciones'},h('button',{className:'blanco'},nuevo?'Empezar':'Guardar'),nuevo?null:h('button',{type:'button',onclick:salir},'Cancelar'))))}
+  pantalla(h('h1',{},nombreDe(p)),h('p',{className:'tenue'},nuevo?'Cuéntale al equipo cómo es este proyecto. Puedes cambiarlo después.':'Se aplica desde el próximo mensaje.'),h('form',{onsubmit:intentar(async e=>{e.preventDefault();ajustes.proyectos[p]=c;await guardarAjustes();salir()})},...camposProyecto(c),...camposEquipo(c),h('div',{className:'acciones'},h('button',{className:'blanco'},nuevo?'Empezar':'Guardar'),nuevo?null:h('button',{type:'button',onclick:salir},'Cancelar'))))}
 
 /* Skills */
 const habilidades={};
@@ -164,19 +180,21 @@ async function verSkills(p){filtroSkills='';const cuerpo=h('div',{className:'ski
   pantalla(h('h1',{},'Skills de '+nombreDe(p)),h('p',{className:'tenue'},'Son guías que le enseñan al equipo a hacer bien una tarea. En cada pedido, el Director revisa primero las activas y elige las que sirven. También puedes pedir una escribiendo ',h('code',{},'/nombre'),' en el mensaje.'),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:salir},'Listo'),cuenta),vista);
   pinta();await leerSkills(p);if(vista.isConnected&&!vista.contains(document.activeElement))pinta()}
 let revisando=false;
+// Copilot no dice si hay una sesión, y los modelos gratuitos de opencode envían el código a otros servicios: se conectan solo si la persona lo pide.
+const AVISOS={copilot:'Necesita tu plan de Copilot y haber iniciado sesión con copilot login.',opencode:'Los modelos gratuitos envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.'};
 let elegidosAhora=null;
 const enAjustes=()=>!$('pantalla').hidden&&!!$('pantalla').querySelector('.proveedores');
-async function buscarModelos(solo){revisando=true;const partes=['claude','codex','gemini','abiertos'],antes=catalogo||[],previa=j=>antes.filter(p=>partes.indexOf(p.id)===j||j===3&&!partes.includes(p.id)),v=partes.map((x,j)=>solo&&x!==solo?previa(j):null);
+async function buscarModelos(solo){revisando=true;const partes=['claude','codex','gemini','opencode','copilot','abiertos'],antes=catalogo||[],previa=j=>antes.filter(p=>partes.indexOf(p.id)===j||j===partes.length-1&&!partes.includes(p.id)),v=partes.map((x,j)=>solo&&x!==solo?previa(j):null);
   await Promise.all(partes.map(async(parte,i)=>{if(v[i])return;try{v[i]=await invoke('catalogo',{parte})}catch(e){v[i]=[];error(e)}
     // Mientras falta una parte se mantiene lo que ya se sabía de ella.
     catalogo=v.flatMap((x,j)=>x||previa(j));
     if(v.every(Boolean))revisando=false;
-    if(!ajustes.configurado&&elegidosAhora)v[i].forEach(p=>p.falta?elegidosAhora.delete(p.id):antes.some(a=>a.id===p.id&&!a.falta)||elegidosAhora.add(p.id));
+    if(!ajustes.configurado&&elegidosAhora)v[i].forEach(p=>AVISOS[p.id]?0:p.falta?elegidosAhora.delete(p.id):antes.some(a=>a.id===p.id&&!a.falta)||elegidosAhora.add(p.id));
     if(enAjustes()&&!document.activeElement?.closest('.otro'))configuracion(elegidosAhora);else if(!$('cuerpo').hidden)panel()}));revisando=false}
 let previos=null;
 function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);const primera=!ajustes.configurado,pinta=()=>configuracion(elegidos);document.body.classList.toggle('primera',primera);
-  if(!elegidos){elegidos=new Set(ajustes.proveedores);if(primera)catalogo?.forEach(p=>p.falta||elegidos.add(p.id))}elegidosAhora=elegidos;
-  const fila=p=>{const listo=!p.falta,on=elegidos.has(p.id);return h('li',{},h('div',{},h('strong',{},p.nombre),h('span',{className:'tenue'},listo?`Listo para usar, con ${p.modelos.length} ${p.modelos.length===1?'modelo':'modelos'}. ${!p.url?'':remoto(p)?'Tu código se envía a '+new URL(p.url).host+'.':'Funciona en tu equipo, sin límite de uso.'}`:p.falta),
+  if(!elegidos){elegidos=new Set(ajustes.proveedores);if(primera)catalogo?.forEach(p=>p.falta||AVISOS[p.id]||elegidos.add(p.id))}elegidosAhora=elegidos;
+  const fila=p=>{const listo=!p.falta,on=elegidos.has(p.id);return h('li',{},h('div',{},h('strong',{},p.nombre),h('span',{className:'tenue'},listo?`Listo para usar, con ${p.modelos.length} ${p.modelos.length===1?'modelo':'modelos'}. ${!p.url?'':remoto(p)?'Tu código se envía a '+new URL(p.url).host+'.':'Funciona en tu equipo, sin límite de uso.'}${AVISOS[p.id]||''}`:p.falta),
       !p.entrar?null:p.url?h('span',{className:'orden'},'Prueba en una terminal con ',h('code',{},p.entrar),' y revisa de nuevo.'):h('span',{className:'orden'},'Ejecuta en una terminal ',h('code',{},p.entrar),' y revisa de nuevo.')),
     p.propio?h('button',{type:'button',className:'tenue',onclick:intentar(async()=>{await invoke('quitar_servidor',{id:p.id});elegidos.delete(p.id);catalogo=catalogo.filter(x=>x!==p);ajustes.proveedores=ajustes.proveedores.filter(x=>x!==p.id);if(!primera){reasignar();ordenarRelevos();await guardarAjustes();guardarRoles()}pinta()})},'Quitar'):null,
     listo||on?h('button',{type:'button',className:'borde','aria-pressed':on,'aria-label':(on?'Desconectar ':'Conectar ')+p.nombre,onclick:()=>{on?elegidos.delete(p.id):elegidos.add(p.id);pinta()}},on?[icono('ok'),'Conectado']:'Conectar'):null)};
@@ -189,7 +207,7 @@ function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);c
 // Nadie queda con un modelo que se acaba de desconectar.
 function reasignar(){const p=conectados().find(p=>p.modelos.length);if(!p)return;const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];for(const r of roles)if(!ajustes.proveedores.includes(r.motor))Object.assign(r,{motor:p.id,modelo:m.id,esfuerzo:m.normal})}
 function nuevaIdea(){const c=base(),d={padre:pref('padre')||'',nombre:'',idea:''},lugar=h('span',{className:'tenue'},d.padre||'Aún no eliges un lugar'),b=h('button',{className:'blanco'},'Empezar entrevista');
-  const elegir=intentar(async()=>{const p=await invoke('elegir_carpeta');if(p){d.padre=p;pref('padre',p);lugar.textContent=p}});
+  const elegir=intentar(async()=>{const p=await invoke('elegir_carpeta',{titulo:'Dónde crear el proyecto'});if(p){d.padre=p;pref('padre',p);lugar.textContent=p}});
   pantalla(h('h1',{},'Crear desde una idea'),h('p',{className:'tenue'},'El Director te hará preguntas y cuestionará la idea hasta tener un plan claro. No se programa nada hasta que lo apruebes.'),
     h('form',{onsubmit:intentar(async e=>{e.preventDefault();if(b.disabled)return;if(!d.padre)throw'Elige dónde crear la carpeta del proyecto.';b.disabled=true;
       try{const p=await invoke('crear_proyecto',d);ajustes.proyectos[p]=c;if(!proyectos.includes(p))proyectos.push(p);await guardarAjustes();ideas[p]=true;borradores[p+'|']=d.idea;irA(p,null);await $('componer').onsubmit(new Event('submit'))}finally{b.disabled=false}})},
@@ -263,11 +281,13 @@ let explVisto=false;
 function panel(){const m=chat();cabezas();if(m?.worktree)leerDiff(m);panelArchivos();if(seVe('cambios')){const top=$('diff')?.scrollTop;$('p-cambios').replaceChildren(m?verDiff(m):h('p',{className:'nada'},'Aquí verás el código que cambie el equipo.'));if(top&&$('diff'))$('diff').scrollTop=top}if(seVe('agentes'))panelAgentes(m)}
 // El explorador se conserva entre avisos del equipo, para no perder el desplazamiento ni el foco.
 function panelArchivos(){if(!seVe('archivos')){explVisto=false;return}const otra=prepararArchivos();if(!explVisto){explVisto=true;if(!expl.isConnected)$('p-archivos').append(expl);pintarArchivos();recargarArchivos()}else if(otra)recargarArchivos()}
+// El mensaje completo ya está en el chat.
+function resumen(t){const l=t.split('\n').map(l=>l.replace(/^\s*(#{1,6}|[-*]|\d+[.)])\s+/,'').trim()).find(l=>l&&!/^(-{3,}|```.*)$/.test(l))||'';return l.length>140?l.slice(0,140).trimEnd()+'…':l}
 function panelAgentes(m){const p=$('p-agentes');
   const pos=new Map([...p.querySelectorAll('.registro')].map(e=>[e.dataset.rol,e.scrollHeight-e.scrollTop-e.clientHeight<40?-1:e.scrollTop]));
   const cuerpo=h('div',{id:'agentes'},...(m?m.roles.filter(r=>r.activo||m.notas.some(n=>n.rol===r.id)):enEquipo()).map(r=>{
     const ns=m?m.notas.filter(n=>n.rol===r.id):[],n=ns.at(-1),viva=n&&n.fin==null,k=m?.id+r.id,ab=ns.length>0&&!plegado[k];
-    const xs=ab?[...ns.map(n=>[n.inicio,n.texto,1]),...m.acciones.filter(a=>a.rol===r.id).map(a=>[a.t,a.texto]),...(r.tipo==='editor'?[]:m.mensajes.filter(s=>s.rol===r.id).map(s=>[s.t,s.texto]))].sort((a,b)=>a[0]-b[0]).slice(-250):[];
+    const xs=ab?[...ns.map(n=>[n.inicio,n.texto,1]),...m.acciones.filter(a=>a.rol===r.id&&!m.mensajes.some(s=>s.rol===r.id&&s.texto.trim()===a.texto.trim())).map(a=>[a.t,a.texto]),...(r.tipo==='editor'?[]:m.mensajes.filter(s=>s.rol===r.id).map(s=>[s.t,resumen(s.texto)]))].sort((a,b)=>a[0]-b[0]).slice(-250):[];
     return h('section',{className:'agente'+(ab?' abierto':'')+(viva?' vivo':''),c:r.color},h('button',{'aria-expanded':ab,disabled:!ns.length,'data-agente':r.id},h('span',{className:'punto'+(viva?' late':'')}),r.nombre,h('span',{className:'tenue'},nombreModelo(r)),h('span',{className:'estado','data-vivo':viva?n.inicio:''},viva?reloj(ahora(m)-n.inicio):n?'Terminó':'En espera')),
       ab?h('ul',{className:'registro','data-rol':r.id},...xs.map(([,t,f])=>h('li',{className:f?'fase':''},linea(t)))):null)}));
   p.replaceChildren(cuerpo);
@@ -312,12 +332,48 @@ $('dialogo').onclose=()=>panel();
 $('dialogo').onclick=e=>{if(e.target===$('dialogo'))$('dialogo').close()};
 
 function todo(){acomodar();pestanas();lado();hilo();componer();panel()}
+/* Imágenes adjuntas y archivos fuera del proyecto */
+const adjuntos={};
+function verAdjuntos(){const v=adjuntos[clave()]||[],e=$('adjuntos');e.hidden=!v.length;e.replaceChildren(...v.map(a=>h('div',{className:'foto'},h('button',{type:'button',title:'Ver la imagen',onclick:()=>verFoto(a.url)},h('img',{src:a.url,alt:'Imagen por enviar'})),h('button',{type:'button',className:'quitar',title:'Quitar','aria-label':'Quitar imagen',onclick:()=>{adjuntos[clave()]=v.filter(x=>x!==a);URL.revokeObjectURL(a.url);verAdjuntos();$('texto').focus()}},icono('x')))))}
+const adjuntar=intentar(async archivos=>{const k=clave();if(!proyecto)return;for(const f of archivos){if((adjuntos[k]||[]).length>=8)throw'Puedes adjuntar hasta 8 imágenes por mensaje.';const nombre=await invoke('adjuntar',new Uint8Array(await f.arrayBuffer()));(adjuntos[k]??=[]).push({nombre,url:URL.createObjectURL(f)});verAdjuntos()}});
+$('adjuntar').append(icono('imagen'));$('adjuntar').onclick=()=>$('elegir-imagen').click();
+$('elegir-imagen').onchange=e=>{adjuntar([...e.target.files]);e.target.value=''};
+$('texto').onpaste=e=>{const f=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));if(f.length&&!e.clipboardData.getData('text/plain')){e.preventDefault();adjuntar(f)}};
+const trae=e=>e.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover',e=>{if(trae(e)){e.preventDefault();$('componer').classList.add('soltar')}});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('componer').classList.remove('soltar')});
+document.addEventListener('drop',e=>{if(!trae(e))return;e.preventDefault();$('componer').classList.remove('soltar');if($('cuerpo').hidden)return;const f=[...e.dataTransfer.files];f.length&&adjuntar(f)});
+let avisado='';
+// Mejor avisar antes de enviar: el agente diría que el archivo no existe.
+function avisarFuera(fs,texto){const p=proyecto,cs=[...new Set(fs.map(f=>f.carpeta).filter(Boolean))],e=$('fuera'),cerrar=()=>{e.hidden=true};avisado=texto;e.hidden=false;
+  e.replaceChildren(h('p',{},'El equipo no puede ver ',...fs.flatMap((f,i)=>[i?', ':'',h('code',{},f.ruta)]),fs.length===1?', porque está fuera del proyecto.':', porque están fuera del proyecto.',cs.length?'':' Copia al proyecto lo que necesites.'),
+    cs.length?h('p',{className:'tenue'},'Se compartiría ',...cs.flatMap((c,i)=>[i?', ':'',h('code',{},c)]),', solo para leer.'):null,
+    h('div',{},cs.length?h('button',{type:'button',className:'blanco',onclick:intentar(async()=>{const c=ajustes.proyectos[p]={...base(),...ajustes.proyectos[p]};c.carpetas=[...new Set([...c.carpetas,...cs])];await guardarAjustes();cerrar();$('componer').requestSubmit()})},'Dar acceso y enviar'):null,h('button',{type:'button',className:'borde',onclick:()=>{cerrar();$('componer').requestSubmit()}},'Enviar igual'),h('button',{type:'button',onclick:()=>{cerrar();avisado='';$('texto').focus()}},'Cancelar')))}
+
+/* Uso de los modelos */
+const enCuanto=ms=>{const m=Math.max(1,Math.round((ms-Date.now())/60000));return m<60?m+' min':m<2880?Math.round(m/60)+' h':Math.round(m/1440)+' días'};
+const cifra=n=>n<1000?String(n):n<1e6?(n/1e3).toLocaleString('es',{maximumFractionDigits:n<1e4?1:0})+' mil':(n/1e6).toLocaleString('es',{maximumFractionDigits:1})+' M';
+let periodo=1;
+async function verUso(){const filas=h('div',{}),cuentas=h('div',{className:'cuentas'}),tramos=h('div',{className:'vistas mini'});let datos=null;
+  const tabla=()=>{tramos.replaceChildren(...[[1,'Hoy'],[7,'7 días'],[30,'30 días']].map(([d,t])=>h('button',{'aria-pressed':d===periodo,onclick:()=>{periodo=d;tabla()}},t)));if(!datos)return;
+    const desde=new Date;desde.setHours(0,0,0,0);desde.setDate(desde.getDate()-periodo+1);const por=new Map;for(const f of datos){if(f.hora*36e5<desde)continue;const k=f.motor+'|'+f.modelo,x=por.get(k)||{...f,turnos:0,entrada:0,cache:0,salida:0};for(const c of['turnos','entrada','cache','salida'])x[c]+=f[c];por.set(k,x)}
+    const xs=[...por.values()].sort((a,b)=>b.entrada+b.salida-a.entrada-a.salida);
+    filas.replaceChildren(xs.length?h('table',{className:'uso'},h('thead',{},h('tr',{},...['Modelo','Turnos','Leyó','Releyó','Escribió'].map(t=>h('th',{scope:'col'},t)))),h('tbody',{},...xs.map(x=>{const p=catalogo?.find(p=>p.id===x.motor);return h('tr',{},h('th',{scope:'row'},p?.modelos.find(m=>m.id===x.modelo)?.nombre||x.modelo,h('span',{className:'tenue'},p?.nombre||x.motor)),...['turnos','entrada','cache','salida'].map(c=>h('td',{title:x[c].toLocaleString('es')},c==='turnos'?String(x[c]):cifra(x[c]))))}))):h('p',{className:'tenue'},periodo===1?'Hoy el equipo aún no trabaja.':'No hay uso en estos días.'))};
+  const limite=l=>{const v=typeof l.vuelve==='number'?l.vuelve*1000:Date.parse(l.vuelve),paso=v<Date.now(),u=paso?0:Math.min(1,l.usado),n=Math.round(u*100);
+    return h('li',{},h('span',{},l.ventana),h('meter',{min:0,max:1,value:u,className:u>=.9?'lleno':u>=.7?'alto':'','aria-label':`${l.grupo} ${l.ventana}: ${n} % usado`}),h('strong',{},n+' %'),h('span',{className:'tenue'},paso?'Ya se renovó':v?'Se renueva en '+enCuanto(v):''))};
+  const cuenta=p=>{const c=h('section',{},h('h3',{},p.nombre),h('p',{className:'tenue'},'Consultando'));invoke('cuota',{motor:p.id}).then(q=>{const g=Map.groupBy(q.limites,l=>l.grupo);
+      c.replaceChildren(h('h3',{},p.nombre),...(q.limites.length?[...g].flatMap(([t,ls])=>[t?h('p',{className:'grupo'},t):null,h('ul',{className:'limites'},...ls.map(limite))]).filter(Boolean):[h('p',{className:'tenue'},p.id==='claude'?'Aparecerá después del próximo mensaje que use Claude.':'No informa límites.')]),q.visto&&q.limites.length?h('p',{className:'nota'},`Dato de ${Date.now()-q.visto*1000<60000?'ahora':'hace '+hace(q.visto*1000)}. Claude solo lo informa al trabajar.`):'')},e=>c.replaceChildren(h('h3',{},p.nombre),h('p',{className:'tenue'},String(e))));return c};
+  const con=conectados().filter(p=>['claude','codex','gemini'].includes(p.id));cuentas.append(...(con.length?con.map(cuenta):[h('p',{className:'tenue'},catalogo?'Ninguno de tus modelos conectados tiene un límite que consultar.':'Aún se están buscando tus modelos. Vuelve a abrir esta pantalla en unos segundos.')]));
+  pantalla(h('h1',{},'Uso de los modelos'),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:salir},'Listo')),h('h2',{},'Límites de tus cuentas'),h('p',{className:'nota'},'Cuenta todo lo que usas con cada cuenta, también fuera de NexoADE.'),cuentas,h('h2',{},'Tokens usados en NexoADE'),tramos,filas,h('p',{className:'nota'},'Según lo que informa cada programa. «Releyó» es texto que el modelo ya tenía en memoria y gasta mucho menos. Copilot solo informa lo que escribe. No incluye los turnos que se detienen o fallan.'));
+  tabla();datos=await invoke('uso');tabla()}
+$('uso').append(icono('uso'));$('uso').onclick=intentar(verUso);
+
 let enviando=false;
-$('componer').onsubmit=intentar(async e=>{e.preventDefault();const m=chat();if(m?.estado==='viva')return invoke('detener',{id:m.id});const texto=$('texto').value.trim();if(!texto||enviando)return;
-  const p=proyecto,k=clave();enviando=true;try{clearTimeout(relojRoles);await invoke('guardar_roles',{roles});const id=await invoke('enviar',{id:m?.id??null,proyecto:p,texto,entrevista:m?m.entrevista:!!ideas[p]});
-    delete borradores[k];delete ideas[p];if(clave()===k){$('texto').value='';irA(p,id)}else if(!m)abierto[p]??=id}finally{enviando=false}});
+$('componer').onsubmit=intentar(async e=>{e.preventDefault();const m=chat();if(m?.estado==='viva')return invoke('detener',{id:m.id});const p=proyecto,k=clave(),fs=adjuntos[k]||[],texto=$('texto').value.trim()||(fs.length?'Mira la imagen adjunta.':'');if(!texto||enviando)return;
+  enviando=true;try{if(avisado!==texto){const x=await invoke('fuera',{id:m?.id??null,proyecto:p,texto});if(x.length&&clave()===k)return avisarFuera(x,texto)}$('fuera').hidden=true;clearTimeout(relojRoles);await invoke('guardar_roles',{roles});const id=await invoke('enviar',{id:m?.id??null,proyecto:p,texto,entrevista:m?m.entrevista:!!ideas[p],imagenes:fs.map(a=>a.nombre)});
+    avisado='';fs.forEach(a=>URL.revokeObjectURL(a.url));delete adjuntos[k];delete borradores[k];delete ideas[p];if(clave()===k){$('texto').value='';irA(p,id)}else if(!m)abierto[p]??=id}finally{enviando=false}});
 $('texto').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(chat()?.estado!=='viva')$('componer').requestSubmit()}};
-$('texto').oninput=()=>{const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px'};
+$('texto').oninput=()=>{medirTexto();if(!$('fuera').hidden){$('fuera').hidden=true;avisado=''}};
 $('abrir').onclick=()=>menuAbrir($('abrir'));$('ajustes').onclick=()=>configuracion();$('ajustes').append(icono('ajustes'));$('ver-lado').onclick=()=>alternar('chats');$('ver-panel').onclick=alternarApoyo;
 $('abrir').append(icono('mas'));$('ver-lado').append(icono('lado'));$('ver-panel').append(icono('panel'));
 document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;

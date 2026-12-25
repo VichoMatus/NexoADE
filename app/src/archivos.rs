@@ -48,6 +48,42 @@ pub fn leer(raiz: &Path, ruta: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
+/// Carpeta de fuera del proyecto que se puede compartir con los agentes, en solo lectura.
+pub fn compartible(ruta: &str, casa: &Path, datos: &Path) -> Result<PathBuf, String> {
+    let d = Path::new(ruta).canonicalize().ok().filter(|d| d.is_dir()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
+    let casa = casa.canonicalize().unwrap_or(casa.into());
+    if casa.starts_with(&d) || datos.starts_with(&d) || d.starts_with(datos) || d.components().count() < 3 { return Err("Esa carpeta es demasiado amplia para compartirla. Elige una más específica.".into()); }
+    const PRIVADAS: [&str; 12] = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".mozilla", ".config"];
+    if let Ok(r) = d.strip_prefix(&casa) {
+        let primera = r.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        if PRIVADAS.contains(&primera.as_str()) || r.starts_with(".local/share/keyrings") { return Err("Esa carpeta puede guardar claves o sesiones, así que NexoADE no la comparte. Copia al proyecto lo que necesites.".into()); }
+    }
+    Ok(d)
+}
+
+#[derive(Serialize, Debug)]
+pub struct Fuera { pub ruta: String, /** La que habría que compartir, si se puede. */ pub carpeta: Option<String> }
+
+/// Rutas de un mensaje que existen, pero que el equipo no puede ver.
+pub fn fuera(texto: &str, casa: &Path, datos: &Path, visibles: &[PathBuf]) -> Vec<Fuera> {
+    let visibles: Vec<PathBuf> = visibles.iter().filter_map(|v| v.canonicalize().ok()).collect();
+    let mut v: Vec<Fuera> = vec![];
+    for t in texto.split(|c: char| c.is_whitespace() || "\"'`()[]<>«»“”,;".contains(c)) {
+        let t = t.strip_prefix("file://").unwrap_or(t).trim_end_matches(['.', ':', '!', '?']);
+        let f = match t.strip_prefix("~/") { Some(r) => casa.join(r), None if t.starts_with('/') => t.into(), None => continue };
+        let Some(real) = f.canonicalize().ok().filter(|f| f.components().count() > 2 && !visibles.iter().any(|v| f.starts_with(v))) else { continue };
+        if ["/usr", "/etc", "/dev", "/proc", "/sys"].iter().any(|s| real.starts_with(s)) || v.iter().any(|x| x.ruta == t) { continue; }
+        let d = if real.is_dir() { real.as_path() } else { real.parent().unwrap_or(&real) };
+        v.push(Fuera { ruta: t.into(), carpeta: compartible(&d.display().to_string(), casa, datos).ok().map(|d| d.display().to_string()) });
+    }
+    v
+}
+
+/// Reconoce una imagen por su contenido, no por el nombre.
+pub fn tipo_imagen(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") { Some("png") } else if b.starts_with(b"\xff\xd8\xff") { Some("jpg") } else if b.starts_with(b"GIF8") { Some("gif") } else if b.len() > 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" { Some("webp") } else { None }
+}
+
 fn archivo(raiz: &Path, ruta: &str) -> Result<(PathBuf, std::fs::Metadata), String> {
     let f = dentro(raiz, ruta)?;
     let m = f.metadata().map_err(|_| format!("No existe {ruta}."))?;
@@ -136,5 +172,23 @@ mod pruebas {
         assert!(documento(&p, "x.PDF").is_ok());
         for malo in ["x.desktop", "falso.pdf", "bin", "../x.pdf"] { assert!(documento(&p, malo).is_err(), "{malo}"); }
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn comparte_solo_carpetas_seguras() {
+        let casa = std::env::temp_dir().canonicalize().unwrap().join(format!("nexoade-casa-{}", std::process::id()));
+        let (datos, proyecto) = (casa.join(".local/share/app"), casa.join("p"));
+        for d in [".ssh", "notas/a", "p", ".local/share/app/x", ".t3"] { std::fs::create_dir_all(casa.join(d)).unwrap(); }
+        for f in ["notas/a/x.md", "suelto.md", "p/y.md"] { std::fs::write(casa.join(f), "x").unwrap(); }
+        let c = |r: &str| compartible(&casa.join(r).display().to_string(), &casa, &datos);
+        assert!(c("notas").is_ok() && c(".t3").is_ok());
+        for mala in ["", ".ssh", ".local", ".local/share/app/x", "no-existe"] { assert!(c(mala).is_err(), "{mala}"); }
+        assert!(compartible("/", &casa, &datos).is_err());
+        let texto = format!("Lee ~/notas/a/x.md, `~/suelto.md` y {}/y.md. No existe /ponytail ni ~/nada, y mira ~/notas/a/x.md", proyecto.display());
+        let f = fuera(&texto, &casa, &datos, &[proyecto.clone()]);
+        assert_eq!(f.iter().map(|x| (x.ruta.as_str(), x.carpeta.is_some())).collect::<Vec<_>>(), [("~/notas/a/x.md", true), ("~/suelto.md", false)]);
+        assert!(fuera(&texto, &casa, &datos, &[proyecto, casa.join("notas")]).len() == 1);
+        assert_eq!((tipo_imagen(b"\xff\xd8\xff\xe0"), tipo_imagen(b"<svg")), (Some("jpg"), None));
+        std::fs::remove_dir_all(casa).unwrap();
     }
 }

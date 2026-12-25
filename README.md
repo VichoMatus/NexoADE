@@ -18,14 +18,18 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 
 ## Qué incluye
 
-- **Varios modelos:** cada agente puede usar Claude, Codex, Gemini o un modelo abierto (Ollama, LM Studio o un servidor compatible con la API de OpenAI).
+- **Varios modelos:** cada agente puede usar Claude, Codex, Antigravity (Gemini, Claude y otros), opencode, GitHub Copilot o un modelo abierto (Ollama, LM Studio o un servidor compatible con la API de OpenAI).
 - **Relevo:** si un modelo se queda sin tokens, otro conectado sigue en la misma copia de trabajo.
 - **Modo aprender:** un Tutor explica cada trabajo con un resumen, un diagrama, código comentado y una pregunta.
 - **Crear desde una idea:** el Director te entrevista y propone un plan antes de programar.
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
 - **Mosaicos:** acomoda a tu gusto el chat, los agentes, los archivos y los cambios en vivo. La distribución cambia sola entre ventana horizontal, vertical y chica.
 - **Visor de archivos:** abre PDF, imágenes, Excel, CSV, Word y PowerPoint dentro de la app, sin instalar nada más.
-- **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Gemini y las del proyecto. Eliges cuáles se usan en cada proyecto y, antes de cada pedido, el Director escoge las que sirven. Funcionan con cualquier modelo.
+- **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Eliges cuáles se usan en cada proyecto y, antes de cada pedido, el Director escoge las que sirven. Funcionan con cualquier modelo.
+- **Verificación:** si quieres, cada proyecto tiene un comando de pruebas que corre antes de mostrarte el cambio. Si falla, el trabajo vuelve a quien programa.
+- **Imágenes en el chat:** pega, arrastra o adjunta capturas para que el equipo las vea.
+- **Carpetas extra:** da acceso de solo lectura a otras carpetas. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.
+- **Uso de los modelos:** cuánto queda de los límites de Claude, Codex y Antigravity, y cuántos tokens usó cada modelo en NexoADE.
 - **Git y terminal:** cambia de rama o abre una terminal en la carpeta del proyecto.
 
 ## Instalar
@@ -38,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh
 
 Se instala solo para tu usuario, sin permisos de administrador. Si falta algo en tu sistema, el instalador te dice qué comando usar. Después, NexoADE te avisa cuando hay una versión nueva y se actualiza con un botón.
 
-Necesitas al menos un modelo: `claude`, `codex` o `agy` (Gemini) con la sesión ya iniciada, u Ollama. Gemini usa además `bwrap` y `xdg-dbus-proxy`.
+Necesitas al menos un modelo: `claude`, `codex`, `agy` (Antigravity), `opencode` 1 o `copilot` con la sesión ya iniciada, u Ollama. Antigravity, opencode, Copilot y la verificación usan además `bwrap`; Antigravity y Copilot, también `xdg-dbus-proxy`.
 
 Para quitarla:
 
@@ -63,7 +67,10 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
 - `ui/visor.js`: lee y dibuja documentos, planillas, presentaciones e imágenes.
 - `app/src/nucleo.rs`: flujo del equipo, Git, Tutor, entrevista y relevo.
-- `app/src/motor.rs`: Claude Code, Codex y Gemini, con sus permisos.
+- `app/src/motor.rs`: Claude Code, Codex y Antigravity, con sus permisos.
+- `app/src/otros.rs`: opencode y GitHub Copilot, dentro de la misma caja que Antigravity.
+- `app/src/prueba.rs`: corre el comando de verificación en una caja.
+- `app/src/uso.rs`: cuenta los tokens y consulta los límites de cada cuenta.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/skills.rs`: busca las skills instaladas y prepara su texto para los agentes.
 - `app/src/archivos.rs`: explorador de archivos y terminal.
@@ -73,4 +80,6 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 
 ## Datos y privacidad
 
-Los chats, los ajustes y las claves de servicios externos se guardan en `~/.local/share/dev.nexoade.escritorio`. Las claves quedan sin cifrar, en un archivo que solo tu usuario puede leer. Los agentes envían código al servicio del modelo que elijas, salvo que uses uno local.
+Los chats, los ajustes y las claves de servicios externos se guardan en `~/.local/share/dev.nexoade.escritorio`. Las claves quedan sin cifrar, en un archivo que solo tu usuario puede leer. Los agentes envían código al servicio del modelo que elijas, salvo que uses uno local. Las imágenes que adjuntas quedan junto a los chats. Los modelos gratuitos de opencode envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.
+
+Quien programa con opencode puede usar la terminal, con acceso a internet, pero dentro de una caja: solo escribe en la copia de trabajo, en las cachés de los lenguajes y en los datos de opencode, y no ve el resto de tu carpeta personal. Sí puede leer las claves que guardaste en opencode, porque ese programa las necesita.

@@ -2,6 +2,17 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.6.0
+
+- **Más modelos:** Antigravity ahora muestra todos los suyos, también los de Claude. Además puedes conectar opencode, con modelos gratuitos, y GitHub Copilot.
+- **Verificación:** define un comando de pruebas en el formato del proyecto. Corre antes de mostrarte el cambio y, si falla, el trabajo vuelve a quien programa.
+- **Imágenes en el chat:** pega, arrastra o adjunta capturas y el equipo las verá.
+- **Otras carpetas:** el equipo puede leer carpetas fuera del proyecto si les das acceso. Si nombras una ruta que no puede ver, NexoADE te avisa antes de enviar.
+- **Uso de los modelos:** una pantalla nueva muestra cuánto queda de tus límites y cuántos tokens usó cada modelo.
+- **Se lee mejor:** títulos, listas y enlaces se ven con formato, el panel de agentes resume en una línea y los mensajes largos se pliegan.
+- **Mejor trabajo en equipo:** el Senior reutiliza lo que ya existe, no toca archivos ajenos ni cambia tus pruebas para que pasen, y dice qué quedó pendiente.
+- **Skills:** también encuentra las de `~/.gemini/config/skills`.
+
 ## 0.5.0
 
 - **Visor de archivos:** en la pestaña Archivos ahora puedes ver PDF, imágenes, Excel, CSV, Word y PowerPoint sin salir de NexoADE.

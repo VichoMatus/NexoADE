@@ -32,7 +32,7 @@ pub fn buscar(casa: &Path, proyecto: &Path, elegidas: &BTreeMap<String, Uso>) ->
     let real = proyecto.canonicalize().unwrap_or_else(|_| proyecto.into());
     // Un proyecto ajeno no debe poder apuntar a archivos fuera de su carpeta.
     if real != casa { for d in [".claude", ".agents", ".codex", ".gemini"] { juntar(&real.join(d).join("skills"), "Este proyecto", Some(&real), 3, &mut v); } }
-    for (d, origen) in [(".claude", "Claude Code"), (".agents", "Compartidas"), (".codex", "Codex"), (".gemini", "Gemini")] { juntar(&casa.join(d).join("skills"), origen, None, 3, &mut v); }
+    for (d, origen) in [(".claude", "Claude Code"), (".agents", "Compartidas"), (".codex", "Codex"), (".gemini", "Gemini"), (".gemini/config", "Antigravity")] { juntar(&casa.join(d).join("skills"), origen, None, 3, &mut v); }
     for (dir, nombre) in plugins(&casa.join(".claude"), &real) {
         let origen = format!("Plugin {nombre}");
         match json(dir.join(".claude-plugin/plugin.json"))["skills"].as_array() {

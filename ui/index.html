@@ -13,6 +13,7 @@
   <button class="icono" id="abrir" title="Agregar proyecto" aria-label="Agregar proyecto" aria-haspopup="true"></button>
   <span class="hueco"></span>
   <button id="nueva" hidden></button>
+  <button class="icono" id="uso" title="Uso de los modelos" aria-label="Uso de los modelos"></button>
   <button class="icono" id="ajustes" title="Ajustes" aria-label="Ajustes"></button>
   <button class="icono" id="distribuir" title="Distribución de los paneles" aria-label="Distribución de los paneles" aria-haspopup="true"></button>
   <button class="icono" id="ver-panel" title="Mostrar u ocultar agentes (Ctrl+J)" aria-label="Mostrar u ocultar agentes"></button>
@@ -26,9 +27,11 @@
     <div id="pie">
       <p id="error" role="alert" hidden></p>
       <div id="entrega" hidden></div>
+      <div id="fuera" role="status" hidden></div>
       <form id="componer">
+        <div id="adjuntos" hidden></div>
         <textarea rows="2" id="texto" aria-label="Mensaje" placeholder="Pregunta algo o pide un cambio"></textarea>
-        <div><button type="button" id="equipo" title="Elegir modelos y esfuerzo" aria-haspopup="true"></button><span class="hueco"></span>
+        <div><button type="button" class="icono" id="adjuntar" title="Adjuntar imágenes. También puedes pegarlas o arrastrarlas" aria-label="Adjuntar imágenes"></button><input type="file" id="elegir-imagen" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden><button type="button" id="equipo" title="Elegir modelos y esfuerzo" aria-haspopup="true"></button><span class="hueco"></span>
           <button id="enviar"></button></div>
       </form>
       <p id="contexto"></p>

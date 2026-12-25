@@ -3,6 +3,7 @@
 use crate::archivos;
 use crate::motor::{json_en, matar, presentar, corto, Control, Modelo, Pedido, Proveedor, Respuesta};
 use crate::nucleo::{git, Tipo};
+use crate::uso::Uso;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -188,7 +189,7 @@ fn tope(t: &str, n: usize) -> String {
 /// Ejecuta una herramienta. Un error vuelve al modelo como texto para que pueda corregirse.
 fn usar(p: &Pedido, nombre: &str, a: &Value, accion: &dyn Fn(String)) -> Result<String, String> {
     let campo = |k: &str| a[k].as_str().ok_or_else(|| format!("Falta el dato {k}."));
-    let raiz = |ruta: &str| p.extra.as_deref().filter(|e| Path::new(ruta).starts_with(e)).unwrap_or(p.dir);
+    let raiz = |ruta: &str| p.extra.iter().map(PathBuf::as_path).find(|e| Path::new(ruta).starts_with(e)).unwrap_or(p.dir);
     match nombre {
         "listar" => {
             let r = a["ruta"].as_str().unwrap_or("");
@@ -227,6 +228,36 @@ fn usar(p: &Pedido, nombre: &str, a: &Value, accion: &dyn Fn(String)) -> Result<
     }
 }
 
+fn base64(b: &[u8]) -> String {
+    const L: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for t in b.chunks(3) {
+        let n = (t[0] as usize) << 16 | (*t.get(1).unwrap_or(&0) as usize) << 8 | *t.get(2).unwrap_or(&0) as usize;
+        for i in 0..4 { s.push(if i <= t.len() { L[n >> (18 - 6 * i) & 63] as char } else { '=' }); }
+    }
+    s
+}
+
+fn mensaje(texto: &str, imagenes: &[PathBuf], ollama: bool) -> Value {
+    let v: Vec<(String, String)> = imagenes.iter().filter_map(|i| Some((i.extension()?.to_string_lossy().replace("jpg", "jpeg"), base64(&std::fs::read(i).ok()?)))).collect();
+    if v.is_empty() { return json!({"role":"user","content":texto}); }
+    if ollama { return json!({"role":"user","content":texto,"images":v.iter().map(|x| &x.1).collect::<Vec<_>>()}); }
+    let mut partes = vec![json!({"type":"text","text":texto})];
+    partes.extend(v.iter().map(|(t, d)| json!({"type":"image_url","image_url":{"url":format!("data:image/{t};base64,{d}")}})));
+    json!({"role":"user","content":partes})
+}
+
+/// Quita las imágenes de la conversación y lo avisa en el mensaje. Devuelve si había alguna.
+fn sin_imagenes(m: &mut [Value]) -> bool {
+    const AVISO: &str = "\n\n(La persona adjuntó imágenes, pero este modelo no puede verlas. Díselo.)";
+    let mut habia = false;
+    for x in m {
+        let texto = if x["images"].is_array() { x["content"].as_str() } else if x["content"].is_array() { x["content"][0]["text"].as_str() } else { None };
+        if let Some(t) = texto { *x = json!({"role":"user","content":format!("{t}{AVISO}")}); habia = true; }
+    }
+    habia
+}
+
 fn sin_pensar(t: &str) -> String {
     match (t.trim_start().starts_with("<think>"), t.find("</think>")) { (true, Some(i)) => t[i + 8..].trim().into(), _ => t.trim().into() }
 }
@@ -248,13 +279,12 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
     let archivo = |id: &str| DATOS.get().map(|d| d.join("sesiones").join(format!("{id}.json")));
     let id = p.reanudar.clone().filter(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).unwrap_or_else(|| format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
     let mut m: Vec<Value> = archivo(&id).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
-        let extra = p.extra.as_ref().map_or(String::new(), |e| format!(" También puedes leer {}.", e.display()));
+        let extra = if p.extra.is_empty() { String::new() } else { format!(" También puedes leer, con su ruta completa: {}.", p.extra.iter().map(|e| e.display().to_string()).collect::<Vec<_>>().join(", ")) };
         vec![json!({"role":"system","content":format!("{} Trabajas en la carpeta {}, con rutas relativas a ella.{extra} Usa las herramientas para mirar el proyecto antes de afirmar algo sobre él. {} No puedes ejecutar comandos.",
             presentar(p.rol), p.dir.display(), if editor { "Haz los cambios con las herramientas, no los escribas en tu respuesta." } else { "Solo puedes leer." })})]
     });
-    m.push(json!({"role":"user","content":p.prompt}));
-
     let ollama = s.id == "ollama";
+    m.push(mensaje(&p.prompt, &p.imagenes, ollama));
     let mut base = json!({"model":p.rol.modelo,"stream":false});
     let mut max = 400_000;
     if ollama {
@@ -265,14 +295,27 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
         let ctx = falta.next_power_of_two().clamp(16_384, 65_536).min(tope);
         max = ctx.saturating_sub(3_000) * 3;
         base["options"] = json!({"num_ctx":ctx});
+        if !p.imagenes.is_empty() && !i["capabilities"].as_array().is_some_and(|a| a.iter().any(|x| x == "vision")) { sin_imagenes(&mut m); }
         match p.rol.esfuerzo.as_deref() { Some("none") => base["think"] = json!(false), Some("on") => base["think"] = json!(true), _ => {} }
     }
+    let uso = std::cell::Cell::new(Uso::default());
     let preguntar = |m: &mut Vec<Value>, extra: Value| -> Result<(String, Vec<Value>), String> {
         achicar(m, max)?;
         let mut c = base.clone();
         c["messages"] = json!(m);
         for (k, v) in extra.as_object().into_iter().flatten() { c[k] = v.clone(); }
-        let v = http(&s, if ollama { "/api/chat" } else { "/chat/completions" }, Some(&c), None, control)?;
+        let ruta = if ollama { "/api/chat" } else { "/chat/completions" };
+        let v = match http(&s, ruta, Some(&c), None, control) {
+            // Muchos modelos abiertos no ven imágenes y el servidor rechaza el mensaje completo.
+            Err(e) if ["error 400", "error 404", "error 415", "error 422", "error 500"].iter().any(|x| e.contains(x)) && sin_imagenes(m) => { c["messages"] = json!(m); http(&s, ruta, Some(&c), None, control)? }
+            r => r?,
+        };
+        let mut u = uso.get();
+        u += if ollama { Uso { entrada: v["prompt_eval_count"].as_u64().unwrap_or(0), cache: 0, salida: v["eval_count"].as_u64().unwrap_or(0) } } else {
+            let (total, cache) = (v["usage"]["prompt_tokens"].as_u64().unwrap_or(0), v["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0));
+            Uso { entrada: total.saturating_sub(cache), cache, salida: v["usage"]["completion_tokens"].as_u64().unwrap_or(0) }
+        };
+        uso.set(u);
         let r = if ollama { &v["message"] } else { &v["choices"][0]["message"] };
         if !r.is_object() { return Err(format!("{} no entregó una respuesta.", s.nombre)); }
         let texto = sin_pensar(r["content"].as_str().unwrap_or(""));
@@ -317,7 +360,7 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
         std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         escribir_privado(&f, &m)?;
     }
-    Ok(Respuesta { texto, datos, sesion })
+    Ok(Respuesta { texto, datos, sesion, uso: uso.get() })
 }
 
 /// Borra la memoria de un chat eliminado.
@@ -375,7 +418,7 @@ mod pruebas {
         ]);
         SERVIDORES.lock().unwrap().push(Servidor { id: "s1".into(), nombre: "Prueba".into(), url, clave: "cl\"ave".into() });
         let pasos = Mutex::new(vec![]);
-        let pedir = |tipo, esquema, reanudar| { let r = rol(tipo, "s1"); correr(Pedido { rol: &r, prompt: "Hola \\ \"tú\"".into(), dir: &d, extra: None, esquema, reanudar }, &Control::default(), &|a| pasos.lock().unwrap().push(a)) };
+        let pedir = |tipo, esquema, reanudar| { let r = rol(tipo, "s1"); correr(Pedido { rol: &r, prompt: "Hola \\ \"tú\"".into(), dir: &d, extra: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| pasos.lock().unwrap().push(a)) };
         let r = pedir(Tipo::Editor, None, None).unwrap();
         assert_eq!((r.texto.as_str(), std::fs::read_to_string(d.join("a.js")).unwrap().as_str()), ("Listo", "UNO\ndos \"x\\n\"\n"));
         assert_eq!(*pasos.lock().unwrap(), ["Voy a mirar", "Leyó `a.js`", "Editó `a.js`"]);
@@ -407,5 +450,13 @@ mod pruebas {
         achicar(&mut c, 300).unwrap();
         assert!(c[1]["content"].as_str().unwrap().contains("omitido") && c[2]["content"] == "fin");
         assert!(achicar(&mut c, 20).is_err());
+        assert_eq!(["", "f", "fo", "foo", "foob"].map(|t| base64(t.as_bytes())), ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
+        let f = std::env::temp_dir().join(format!("nexoade-img-{}.jpg", std::process::id()));
+        std::fs::write(&f, "foo").unwrap();
+        assert_eq!(mensaje("a", &[f.clone()], true)["images"][0], "Zm9v");
+        let mut v = vec![mensaje("a", &[f.clone()], false)];
+        assert_eq!(v[0]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,Zm9v");
+        assert!(sin_imagenes(&mut v) && v[0]["content"].as_str().unwrap().starts_with("a\n") && !sin_imagenes(&mut v));
+        std::fs::remove_file(f).unwrap();
     }
 }

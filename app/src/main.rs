@@ -3,7 +3,10 @@ mod abierto;
 mod archivos;
 mod motor;
 mod nucleo;
+mod otros;
+mod prueba;
 mod skills;
+mod uso;
 mod version;
 
 use nucleo::{Aviso, Corrida, Mision, Rol};
@@ -62,8 +65,8 @@ fn elegir_proyecto(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command(async)]
-fn elegir_carpeta(app: AppHandle) -> Result<Option<String>, String> {
-    app.dialog().file().set_title("Dónde crear el proyecto").blocking_pick_folder().map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
+fn elegir_carpeta(app: AppHandle, titulo: String) -> Result<Option<String>, String> {
+    app.dialog().file().set_title(titulo).blocking_pick_folder().map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
 }
 
 #[tauri::command(async)]
@@ -143,11 +146,52 @@ fn skills_de(h: AppHandle, app: State<App>, proyecto: String) -> Vec<skills::Ski
     halladas(&h, &proyecto, &elegidas)
 }
 
+/// Comprueba que una carpeta de fuera del proyecto se pueda compartir con los agentes.
 #[tauri::command(async)]
-fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool) -> Result<String, String> {
+fn compartible(h: AppHandle, app: State<App>, ruta: String) -> Result<String, String> {
+    archivos::compartible(&ruta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos).map(|d| d.display().to_string())
+}
+#[tauri::command(async)]
+fn fuera(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String) -> Vec<archivos::Fuera> {
+    let Ok(casa) = h.path().home_dir() else { return vec![] };
+    let mut visibles = vec![PathBuf::from(&proyecto), raiz(&app, id, proyecto.clone())];
+    visibles.extend(app.ajustes.lock().unwrap().proyectos.get(&proyecto).into_iter().flat_map(|p| p.carpetas.iter().map(PathBuf::from)));
+    archivos::fuera(&texto, &casa, &app.datos, &visibles)
+}
+
+/// Guarda una imagen pegada o arrastrada, a la espera de que se envíe el mensaje.
+#[tauri::command(async)]
+fn adjuntar(app: State<App>, pedido: tauri::ipc::Request) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(b) = pedido.body() else { return Err("No se pudo leer la imagen.".into()) };
+    if b.len() > 10_000_000 { return Err("La imagen pesa más de 10 MB.".into()); }
+    let ext = archivos::tipo_imagen(b).ok_or("Solo se pueden adjuntar imágenes PNG, JPG, GIF o WebP.")?;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nombre = format!("{}-{}.{ext}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let d = app.datos.join("adjuntos");
+    std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join(&nombre), b)).map_err(|e| format!("No se pudo guardar la imagen: {e}"))?;
+    Ok(nombre)
+}
+fn simple(nombre: &str) -> Result<&str, String> { if nombre.is_empty() || nombre.starts_with('.') || nombre.contains(['/', '\0']) { Err("Ese nombre no es válido.".into()) } else { Ok(nombre) } }
+#[tauri::command(async)]
+fn imagen(app: State<App>, id: String, nombre: String) -> Result<tauri::ipc::Response, String> {
+    std::fs::read(nucleo::adjuntos(&app.datos, simple(&id)?).join(simple(&nombre)?)).map(tauri::ipc::Response::new).map_err(|_| "La imagen ya no existe.".into())
+}
+
+#[tauri::command(async)]
+fn uso() -> Vec<uso::Fila> { uso::filas() }
+#[tauri::command(async)]
+fn cuota(motor: String) -> Result<uso::Cuota, String> { uso::cuota(&motor) }
+
+#[tauri::command(async)]
+fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool, imagenes: Vec<String>) -> Result<String, String> {
     let roles = app.roles.lock().unwrap().clone();
     let ajustes = app.ajustes.lock().unwrap().clone();
     let mut config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
+    let casa = h.path().home_dir().map_err(|e| e.to_string())?;
+    // Se comprueban de nuevo: el archivo de ajustes pudo cambiar por fuera. Las que ya no están se ignoran.
+    config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| d.display().to_string())).collect::<Result<_, _>>()?;
+    if imagenes.len() > nucleo::MAX_IMAGENES { return Err(format!("Puedes adjuntar hasta {} imágenes por mensaje.", nucleo::MAX_IMAGENES)); }
+    for i in &imagenes { simple(i)?; }
     config.halladas = halladas(&h, &proyecto, &config.skills);
     if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && !ajustes.proveedores.contains(&r.motor)) {
         return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
@@ -155,8 +199,14 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     let c = match &id { Some(id) => app.buscar(id)?, None => Corrida::crear(Path::new(&proyecto), &app.datos, Arc::new(motor::Agentes), aviso(h, &app.datos))? };
     {
         let relevos: Vec<_> = ajustes.relevos.iter().filter(|r| !ajustes.sin_relevo && ajustes.proveedores.contains(&r.motor)).cloned().collect();
-        c.enviar(&texto, &roles, &config, entrevista, &relevos)?
-    };
+        let (espera, d) = (app.datos.join("adjuntos"), nucleo::adjuntos(&app.datos, &c.foto().id));
+        if !imagenes.is_empty() {
+            std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+            for i in &imagenes { std::fs::copy(espera.join(i), d.join(i)).map_err(|_| "Una imagen adjunta ya no existe. Quítala y vuelve a agregarla.")?; }
+        }
+        c.enviar(&texto, &roles, &config, entrevista, &relevos, imagenes.clone())?;
+        for i in &imagenes { let _ = std::fs::remove_file(espera.join(i)); }
+    }
     let id = c.foto().id;
     app.misiones.lock().unwrap().insert(id.clone(), c);
     Ok(id)
@@ -180,6 +230,7 @@ fn borrar(app: State<App>, id: String) -> Result<(), String> {
     let m = c.foto();
     [m.sesion, m.sesion_director].iter().flatten().for_each(|s| abierto::olvidar(s));
     app.misiones.lock().unwrap().remove(&id);
+    let _ = std::fs::remove_dir_all(nucleo::adjuntos(&app.datos, &m.id));
     std::fs::remove_file(app.datos.join("misiones").join(format!("{id}.json"))).map_err(|e| e.to_string())
 }
 
@@ -194,6 +245,9 @@ fn main() {
             if let Ok(d) = app.path().data_dir() { version::renovar_icono(&d); }
             std::fs::create_dir_all(datos.join("misiones"))?;
             abierto::iniciar(&datos);
+            uso::iniciar(&datos);
+            // Imágenes que se adjuntaron y nunca se enviaron.
+            for e in std::fs::read_dir(datos.join("adjuntos")).into_iter().flatten().flatten() { if e.path().is_file() { let _ = std::fs::remove_file(e.path()); } }
             let mut roles: Vec<Rol> = std::fs::read(datos.join("roles.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(nucleo::roles_iniciales);
             roles.iter_mut().for_each(nucleo::actualizar_rol);
             // El Tutor llegó después: se suma a los equipos que ya estaban guardados.
@@ -208,7 +262,7 @@ fn main() {
             app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, huella, leer_bytes, abrir_fuera, terminal, skills_de, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
