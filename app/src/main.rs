@@ -1,0 +1,177 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod abierto;
+mod archivos;
+mod motor;
+mod nucleo;
+
+use nucleo::{Aviso, Corrida, Mision, Rol};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// Lo que la persona eligió en la configuración inicial y en cada proyecto.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
+#[serde(default)]
+struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, relevos: Vec<nucleo::Relevo> }
+
+struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>> }
+
+impl App {
+    fn buscar(&self, id: &str) -> Result<Arc<Corrida>, String> { self.misiones.lock().unwrap().get(id).cloned().ok_or_else(|| "Esa misión ya no existe.".into()) }
+}
+
+/// Escribe en un temporal y renombra, para no dejar un archivo a medias.
+fn escribir(ruta: &Path, v: &impl serde::Serialize) -> std::io::Result<()> {
+    let tmp = ruta.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;
+    std::fs::rename(tmp, ruta)
+}
+
+fn aviso(app: AppHandle, datos: &Path) -> Aviso {
+    let dir = datos.join("misiones");
+    Arc::new(move |m: &Mision| {
+        if let Err(e) = escribir(&dir.join(format!("{}.json", m.id)), m) { eprintln!("No se pudo guardar la misión: {e}"); }
+        let _ = app.emit("mision", m);
+    })
+}
+
+#[tauri::command]
+fn listar(app: State<App>) -> Vec<Mision> { app.misiones.lock().unwrap().values().rev().map(|c| c.foto()).collect() }
+
+#[tauri::command]
+fn roles(app: State<App>) -> Vec<Rol> { app.roles.lock().unwrap().clone() }
+
+#[tauri::command]
+fn guardar_roles(app: State<App>, roles: Vec<Rol>) -> Result<(), String> {
+    nucleo::validar_roles(&roles)?;
+    let mut r = app.roles.lock().unwrap();
+    escribir(&app.datos.join("roles.json"), &roles).map_err(|e| e.to_string())?;
+    *r = roles;
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn elegir_proyecto(app: AppHandle) -> Result<Option<String>, String> {
+    let Some(p) = app.dialog().file().set_title("Abrir proyecto").blocking_pick_folder() else { return Ok(None) };
+    let p = p.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(nucleo::git(&p, &["rev-parse", "--show-toplevel"]).map_or(p.display().to_string(), |s| s.trim().into())))
+}
+
+#[tauri::command(async)]
+fn elegir_carpeta(app: AppHandle) -> Result<Option<String>, String> {
+    app.dialog().file().set_title("Dónde crear el proyecto").blocking_pick_folder().map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
+}
+
+#[tauri::command(async)]
+fn crear_proyecto(padre: String, nombre: String, idea: String) -> Result<String, String> { nucleo::crear_proyecto(Path::new(&padre), &nombre, &idea).map(|p| p.display().to_string()) }
+
+#[tauri::command(async)]
+fn repo(proyecto: String) -> Option<nucleo::Repo> { nucleo::repo(Path::new(&proyecto)) }
+
+#[tauri::command(async)]
+fn cambiar_rama(app: State<App>, proyecto: String, rama: String, crear: bool) -> Result<(), String> {
+    // El director lee la carpeta del proyecto: cambiarla a mitad de un mensaje le mezclaría dos versiones.
+    if app.misiones.lock().unwrap().values().map(|c| c.foto()).any(|m| m.repo == proyecto && m.estado == nucleo::Estado::Viva) { return Err("Hay agentes trabajando en este proyecto. Espera o detenlos antes de cambiar de rama.".into()); }
+    nucleo::cambiar_rama(Path::new(&proyecto), &rama, crear)
+}
+
+#[tauri::command]
+fn ajustes(app: State<App>) -> Ajustes { app.ajustes.lock().unwrap().clone() }
+
+#[tauri::command]
+fn guardar_ajustes(app: State<App>, ajustes: Ajustes) -> Result<(), String> {
+    let mut a = app.ajustes.lock().unwrap();
+    escribir(&app.datos.join("ajustes.json"), &ajustes).map_err(|e| e.to_string())?;
+    *a = ajustes;
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn catalogo(parte: String) -> Vec<motor::Proveedor> { motor::catalogo(&parte) }
+
+#[tauri::command(async)]
+fn agregar_servidor(nombre: String, url: String, clave: String) -> Result<String, String> { abierto::agregar(&nombre, &url, &clave) }
+#[tauri::command(async)]
+fn quitar_servidor(id: String) -> Result<(), String> { abierto::quitar(&id) }
+
+/// La copia donde trabaja el equipo de ese chat, o la carpeta del proyecto si no hay cambios pendientes.
+fn raiz(app: &App, id: Option<String>, proyecto: String) -> PathBuf {
+    id.and_then(|i| app.buscar(&i).ok()).and_then(|c| c.foto().worktree).map(PathBuf::from).filter(|w| w.is_dir()).unwrap_or(proyecto.into())
+}
+#[tauri::command(async)]
+fn carpeta(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<Vec<archivos::Entrada>, String> { archivos::listar(&raiz(&app, id, proyecto), &ruta) }
+#[tauri::command(async)]
+fn leer(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<String, String> { archivos::leer(&raiz(&app, id, proyecto), &ruta) }
+#[tauri::command(async)]
+fn terminal(app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> { archivos::terminal(&raiz(&app, id, proyecto)) }
+
+#[tauri::command(async)]
+fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool) -> Result<String, String> {
+    let roles = app.roles.lock().unwrap().clone();
+    let ajustes = app.ajustes.lock().unwrap().clone();
+    let config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
+    if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && !ajustes.proveedores.contains(&r.motor)) {
+        return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
+    }
+    let c = match &id { Some(id) => app.buscar(id)?, None => Corrida::crear(Path::new(&proyecto), &app.datos, Arc::new(motor::Agentes), aviso(h, &app.datos))? };
+    {
+        let relevos: Vec<_> = ajustes.relevos.iter().filter(|r| !ajustes.sin_relevo && ajustes.proveedores.contains(&r.motor)).cloned().collect();
+        c.enviar(&texto, &roles, &config, entrevista, &relevos)?
+    };
+    let id = c.foto().id;
+    app.misiones.lock().unwrap().insert(id.clone(), c);
+    Ok(id)
+}
+
+#[tauri::command]
+fn detener(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.detener(); Ok(()) }
+#[tauri::command(async)]
+fn guardar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.guardar() }
+#[tauri::command(async)]
+fn descartar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.descartar() }
+#[tauri::command(async)]
+fn cambios(app: State<App>, id: String) -> Result<String, String> { app.buscar(&id)?.diff() }
+
+/// Borra el chat y su trabajo sin guardar. Las ramas guardadas quedan en el repositorio.
+#[tauri::command(async)]
+fn borrar(app: State<App>, id: String) -> Result<(), String> {
+    let c = app.buscar(&id)?;
+    if c.foto().estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
+    c.descartar()?;
+    let m = c.foto();
+    [m.sesion, m.sesion_director].iter().flatten().for_each(|s| abierto::olvidar(s));
+    app.misiones.lock().unwrap().remove(&id);
+    std::fs::remove_file(app.datos.join("misiones").join(format!("{id}.json"))).map_err(|e| e.to_string())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let datos = app.path().app_data_dir()?;
+            std::fs::create_dir_all(datos.join("misiones"))?;
+            abierto::iniciar(&datos);
+            let mut roles: Vec<Rol> = std::fs::read(datos.join("roles.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(nucleo::roles_iniciales);
+            roles.iter_mut().for_each(nucleo::actualizar_rol);
+            // El Tutor llegó después: se suma a los equipos que ya estaban guardados.
+            if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Tutor) { roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Tutor)); }
+            let ajustes = std::fs::read(datos.join("ajustes.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let mut misiones = BTreeMap::new();
+            for e in std::fs::read_dir(datos.join("misiones"))?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
+                if let Some(m) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<Mision>(&b).ok()) {
+                    misiones.insert(m.id.clone(), Corrida::cargar(m, &datos, Arc::new(motor::Agentes), aviso(app.handle().clone(), &datos)));
+                }
+            }
+            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, enviar, detener, guardar, descartar, cambios, borrar])
+        .build(tauri::generate_context!())
+        .expect("no se pudo abrir NexoADE")
+        .run(|app, e| if let tauri::RunEvent::Exit = e {
+            // Sin esto, los agentes seguirían gastando con la app cerrada.
+            app.state::<App>().misiones.lock().unwrap().values().for_each(|c| c.detener());
+        });
+}

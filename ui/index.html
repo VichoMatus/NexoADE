@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NexoADE</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="barra">
+  <button class="icono" id="ver-lado" title="Mostrar u ocultar chats (Ctrl+B)" aria-label="Mostrar u ocultar chats"></button>
+  <div id="pestanas" role="tablist" aria-label="Proyectos abiertos"></div>
+  <button class="icono" id="abrir" title="Agregar proyecto" aria-label="Agregar proyecto" aria-haspopup="true"></button>
+  <span class="hueco"></span>
+  <button class="icono" id="ajustes" title="Ajustes" aria-label="Ajustes"></button>
+  <button class="icono" id="ver-panel" title="Mostrar u ocultar agentes (Ctrl+J)" aria-label="Mostrar u ocultar agentes"></button>
+</header>
+<section id="pantalla" hidden></section>
+<div id="cuerpo">
+  <nav id="lado" aria-label="Chats del proyecto"></nav>
+  <main>
+    <section id="hilo" aria-label="Conversación"></section>
+    <h1 id="saludo"></h1>
+    <div id="pie">
+      <p id="error" role="alert" hidden></p>
+      <div id="entrega" hidden></div>
+      <form id="componer">
+        <textarea rows="2" id="texto" aria-label="Mensaje" placeholder="Pregunta algo o pide un cambio"></textarea>
+        <div><button type="button" id="equipo" title="Elegir modelos y esfuerzo" aria-haspopup="true"></button><span class="hueco"></span>
+          <button id="enviar"></button></div>
+      </form>
+      <p id="contexto"></p>
+    </div>
+  </main>
+  <div id="divisor" role="separator" aria-orientation="vertical" aria-label="Ancho del panel" tabindex="0"></div>
+  <aside id="panel" aria-label="Agentes"></aside>
+</div>
+<div id="menu" popover></div>
+<dialog id="dialogo" aria-label="Equipo"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

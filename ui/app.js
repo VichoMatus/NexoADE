@@ -1,0 +1,301 @@
+const {invoke}=window.__TAURI__.core,{listen}=window.__TAURI__.event;
+const $=id=>document.getElementById(id);
+function h(tag,props={},...hijos){const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(props)){if(k==='c')e.style.setProperty('--c',`var(--c-${v})`);else if(k.startsWith('on')||k in e)e[k]=v;else e.setAttribute(k,v)}
+  e.append(...hijos.flat().filter(x=>x!=null&&x!==false));return e}
+const DIBUJOS={lado:'M2.5 3h11v10h-11zM6 3v10',panel:'M2.5 3h11v10h-11zM8 3v10',mas:'M8 3v10M3 8h10',x:'M4 4l8 8M12 4l-8 8',carpeta:'M2 4.5h4l1.5 1.5H14v7H2z',rama:'M5 4v8M5 9c4 0 6-1 6-4M5 2.5a1.2 1.2 0 1 0 .01 0M11 2.7a1.2 1.2 0 1 0 .01 0M5 11.5a1.2 1.2 0 1 0 .01 0',subir:'M8 13V3.5M4 7l4-4 4 4',parar:'M5 5h6v6H5z',ok:'M3 8.5l3.2 3.2L13 5',terminal:'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',archivo:'M4 2h5l3 3v9H4zM9 2v3h3',abajo:'M4 6l4 4 4-4',lateral:'M6 4l4 4-4 4',arriba:'M8 13V3M4 7l4-4 4 4',ajustes:'M2 5h7M13 5h1M2 11h1M7 11h7M11 3.2a1.8 1.8 0 1 0 .01 0M5 9.2a1.8 1.8 0 1 0 .01 0',idea:'M6 13.5h4M6 11.5c0-1.6-2-2.3-2-4.6a4 4 0 0 1 8 0c0 2.3-2 3-2 4.6z',nuevo:'M8 3H3v10h10V8M12.5 2l1.5 1.5L8.5 9 6.5 9.5 7 7.5z'};
+function icono(n){const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS('http://www.w3.org/2000/svg','path');s.setAttribute('viewBox','0 0 16 16');s.setAttribute('aria-hidden','true');p.setAttribute('d',DIBUJOS[n]);if(n==='parar')p.setAttribute('fill','currentColor');s.append(p);return s}
+
+const COLORES=['verde','lila','ambar','azul','coral','cian'],ESFUERZOS={none:'Sin razonar',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',ultra:'Ultra',on:'Razonando'};
+const TAREA={director:'Habla contigo y reparte el trabajo. Solo lee.',editor:'Escribe el código en una copia aparte.',control:'Revisa el cambio y puede devolverlo. Solo lee.',tutor:'Explica lo que hizo el equipo con resúmenes y diagramas. Participa solo en proyectos en modo aprender. Solo lee.'};
+const pref=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch{return null}};
+const nombreDe=r=>r.split('/').filter(Boolean).pop()||r;
+const colorDe=r=>COLORES[[...r].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%COLORES.length];
+const siglas=r=>{const n=nombreDe(r),p=n.match(/[A-ZÁÉÍÓÚÑ]?[a-záéíóúñ0-9]+|[A-ZÁÉÍÓÚÑ]+/g)||[n];return(p.length>1?p[0][0]+p[1][0]:n.slice(0,2)).toUpperCase()};
+const reloj=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+function hace(ms){const m=(Date.now()-ms)/60000;return m<1?'ahora':m<60?Math.floor(m)+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' d'}
+
+let ajustes={configurado:false,proveedores:[],proyectos:{}},ideas={},respuestas={};
+let catalogo=null,roles=[],chats=new Map(),borrados=new Set(),proyectos=pref('proyectos')||[],proyecto=pref('proyecto'),abierto={},borradores={},repos={},diffs={};
+let vista='agentes',plegado={},confirmar=null,rolSel='director',ventana={lado:pref('lado')??true,panel:pref('panel')??true};
+if(!proyectos.includes(proyecto))proyecto=proyectos[0]??null;
+const clave=()=>proyecto+'|'+(abierto[proyecto]||'');
+const chat=()=>chats.get(abierto[proyecto]);
+const suyos=p=>[...chats.values()].filter(m=>m.repo===p).sort((a,b)=>(b.actualizada||b.id)-(a.actualizada||a.id));
+const ahora=m=>m.estado==='viva'?m.t+(performance.now()-m.recibida)/1000:m.t;
+const recibir=m=>{if(borrados.has(m.id))return;m.recibida=performance.now();chats.set(m.id,m)};
+const rolDe=(m,id)=>m.roles.find(r=>r.id===id);
+const vivas=m=>m.notas.filter(n=>n.fin==null);
+let relojError;
+const avisoError=$('error');
+function error(e){($('pantalla').hidden?$('pie'):$('pantalla').firstElementChild||$('pantalla')).prepend(avisoError);avisoError.textContent=String(e);avisoError.hidden=false;avisoError.scrollIntoView({block:'nearest'});clearTimeout(relojError);relojError=setTimeout(()=>avisoError.hidden=true,9000)}
+const intentar=f=>async(...a)=>{try{await f(...a)}catch(e){error(e?.message||e)}};
+
+// Markdown mínimo: bloques de código, `código` y **negrita**, siempre como texto y nunca como HTML.
+const linea=t=>t.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map(x=>/^`.+`$/.test(x)?h('code',{},x.slice(1,-1)):/^\*\*.+\*\*$/.test(x)?h('strong',{},x.slice(2,-2)):x);
+const formato=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.trim()?[h('p',{},linea(b.trim()))]:[]);
+
+/* Pestañas */
+function aviso(p){const ms=suyos(p);return ms.some(m=>m.estado==='viva')?['azul','Agentes trabajando',' late']:ms.some(m=>m.estado==='error')?['coral','Un chat necesita atención','']:ms.some(m=>m.hay_cambios)?['ambar','Hay cambios por guardar','']:null}
+function pestanas(){$('pestanas').replaceChildren(...proyectos.map(p=>{const a=aviso(p);return h('div',{className:'pestana'+(p===proyecto?' activa':''),onauxclick:e=>{if(e.button===1)cerrar(p)}},
+  h('button',{role:'tab','aria-selected':p===proyecto,title:p,onclick:()=>irA(p)},h('span',{className:'sigla',c:colorDe(p)},siglas(p)),h('span',{},nombreDe(p)),a&&h('span',{className:'punto'+a[2],c:a[0],title:a[1]})),
+  h('button',{className:'cerrar','aria-label':'Cerrar '+nombreDe(p),onclick:()=>cerrar(p)},icono('x')))}))}
+function guardarBorrador(){borradores[clave()]=$('texto').value}
+function irA(p,id=abierto[p]){if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';hiloFirma='';todo();
+  if(p)leerRepo();if(p&&!ajustes.proyectos[p])return formatoProyecto(p);$('texto').focus()}
+function cerrar(p){if(suyos(p).some(m=>m.estado==='viva'))return error(`Hay agentes trabajando en ${nombreDe(p)}. Detenlos antes de cerrar la pestaña.`);
+  const i=proyectos.indexOf(p);proyectos=proyectos.filter(x=>x!==p);irA(p===proyecto?proyectos[Math.min(i,proyectos.length-1)]??null:proyecto)}
+const abrir=intentar(async()=>{const p=await invoke('elegir_proyecto');if(!p)return;if(!proyectos.includes(p))proyectos.push(p);irA(p)});
+
+/* Chats */
+function lado(){$('lado').hidden=!ventana.lado;if(!proyecto)return $('lado').replaceChildren(h('p',{className:'tenue'},'Abre una carpeta para empezar.'));const ms=suyos(proyecto),act=chat();
+  $('lado').replaceChildren(h('button',{className:'nuevo',title:'Ctrl+N',onclick:()=>irA(proyecto,null)},icono('nuevo'),'Chat nuevo'),...(ms.length?ms.map(m=>{const q='borrar'+m.id;
+    return h('div',{className:'fila'+(m===act?' activa':'')},h('button',{title:m.objetivo,'aria-current':m===act,onclick:()=>irA(proyecto,m.id)},m.estado==='viva'?h('span',{className:'punto late',c:'azul'}):m.estado==='error'?h('span',{className:'punto',c:'coral'}):m.hay_cambios?h('span',{className:'punto',c:'ambar'}):null,h('span',{className:'titulo'},m.objetivo),h('time',{},hace(m.actualizada||+m.id))),
+      m.estado==='viva'?null:h('button',{className:'cerrar'+(confirmar===q?' peligro':''),title:m.hay_cambios?'Borra el chat y sus cambios sin guardar':'Borra el chat','aria-label':'Borrar chat',onclick:intentar(async()=>{if(confirmar!==q){confirmar=q;return lado()}confirmar=null;await invoke('borrar',{id:m.id});borrados.add(m.id);chats.delete(m.id);if(abierto[proyecto]===m.id)irA(proyecto,null);else todo()})},confirmar===q?'¿Borrar?':icono('x')))}):[h('p',{className:'tenue'},'Aún no hay chats en este proyecto.')]))}
+
+/* Conversación */
+let hiloFirma='',pegado=true;
+// Si estabas al final del chat, sigues al final aunque cambie el espacio disponible.
+let altura=0;
+$('hilo').onscroll=()=>{const e=$('hilo'),y=e.scrollTop;if(!e.clientHeight)return;pegado=e.scrollHeight-y-e.clientHeight<60||pegado&&y>=altura;altura=y};
+new ResizeObserver(()=>{if(pegado)$('hilo').scrollTop=$('hilo').scrollHeight}).observe($('hilo'));
+function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classList.toggle('vacio',!m);$('saludo').hidden=!!m;
+  if(!m){$('saludo').replaceChildren(...(proyecto?['¿Qué construimos en ',h('strong',{},nombreDe(proyecto)),'?']:['Abre un proyecto para empezar']));return}
+  const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
+  const f=[m.id,m.mensajes.length,m.estado,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
+  const largo=s=>s?.leccion||s?.entrevista;
+  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},h('p',{},s.texto));
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},formato(s.texto));
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':''),s.leccion?leccion(s.leccion,m.id+'/'+i):formato(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
+    ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{vista='agentes';plegado[m.id+r.id]=false;ver('panel',true)}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
+  // Una explicación o un plan se leen desde el principio, no desde el final.
+  if(pegado){const u=e.lastElementChild;if(largo(m.mensajes.at(-1))&&!v.length&&u.offsetHeight>e.clientHeight-60){pegado=false;altura=1e9;e.scrollTop=u.offsetTop-e.offsetTop-16}else e.scrollTop=e.scrollHeight}}
+
+/* Entrevista sobre una idea */
+const TEMAS=['problema','usuarios','alcance','pantallas','datos','tecnología','límites','riesgos'];
+const mandar=(m,texto,entrevista)=>intentar(()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto,entrevista}))();
+function entrevista(m,e,i){const activa=i===m.mensajes.length-1&&m.estado!=='viva',k=m.id+'/'+i,rs=respuestas[k]??=e.preguntas.map(()=>({ops:[],texto:''}));
+  const dicho=r=>[...r.ops,r.texto.trim()].filter(Boolean).join('. ');
+  const temas=h('ul',{className:'temas','aria-label':'Temas de la idea'},...TEMAS.map(t=>{const ok=e.claros.includes(t)||!!e.plan;return h('li',{className:ok?'claro':'',title:ok?'Ya está claro':'Falta aclararlo'},ok?icono('ok'):null,t)}));
+  if(e.plan)return h('div',{className:'entrevista'},temas,h('div',{className:'plan'},documento(e.plan)),activa?h('div',{className:'acciones'},h('button',{className:'blanco',onclick:()=>mandar(m,'Me gusta el plan. Construye la primera etapa.',false)},'Construir la primera etapa'),h('span',{className:'nota'},'O escribe abajo qué cambiarías.')):null);
+  if(!activa)return h('div',{className:'entrevista'},temas,h('ol',{className:'preguntas'},...e.preguntas.map(q=>h('li',{},h('strong',{},linea(q.pregunta))))));
+  const enviar=h('button',{type:'submit',className:'blanco'},'Enviar respuestas'),revisar=()=>enviar.disabled=!rs.some(dicho);revisar();
+  return h('form',{className:'entrevista',onsubmit:ev=>{ev.preventDefault();mandar(m,e.preguntas.map((q,j)=>`${q.pregunta}\n${dicho(rs[j])||'No lo sé, propón tú.'}`).join('\n\n'),true)}},temas,
+    h('ol',{className:'preguntas'},...e.preguntas.map((q,j)=>h('li',{},h('strong',{},linea(q.pregunta)),h('p',{className:'tenue'},linea(q.porque)),
+      q.opciones.length?h('div',{className:'opciones'},...q.opciones.map(o=>h('button',{type:'button','aria-pressed':rs[j].ops.includes(o),onclick:ev=>{const x=rs[j].ops,y=x.indexOf(o);y<0?x.push(o):x.splice(y,1);ev.currentTarget.setAttribute('aria-pressed',y<0);revisar()}},o))):null,
+      h('input',{className:'entrada',value:rs[j].texto,placeholder:q.opciones.length?'Otra respuesta o más detalles':'Tu respuesta','aria-label':'Respuesta a: '+q.pregunta,oninput:ev=>{rs[j].texto=ev.target.value;revisar()}})))),
+    h('div',{className:'acciones'},enviar,h('button',{type:'button',onclick:()=>mandar(m,'Avanza con lo que sabes y muéstrame el plan. Decide tú lo que falte.',true)},'Ir directo al plan')))}
+// Títulos y listas simples, para que un plan largo se pueda recorrer.
+const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.split('\n').filter(l=>l.trim()).map(l=>{const c=l.match(/^#{1,6}\s+(.*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+(.*)/);
+  return c?h('h3',{},linea(c[1])):v?h('div',{className:'vineta',style:`margin-left:${Math.min(v[1].length,6)*8}px`},h('span',{},/\d/.test(v[2])?v[2]:'•'),h('p',{},linea(v[3]))):h('p',{},linea(l.trim()))}));
+
+/* Explicaciones del Tutor */
+function leccion(l,k){const q=l.pregunta,marcar=()=>{const n=respuestas[k];op.forEach((b,i)=>{b.disabled=n!=null;b.className=n==null?'':i===q.correcta?'bien':i===n?'mal':''});nota.hidden=n==null;nota.replaceChildren(h('strong',{},n===q.correcta?'Correcto. ':'No era esa. '),...linea(q.explicacion))};
+  const nota=h('p',{role:'status'}),op=q.opciones.map((o,i)=>h('button',{type:'button',onclick:()=>{respuestas[k]=i;marcar()}},...linea(o)));marcar();
+  return h('div',{className:'leccion'},h('h2',{},l.titulo),formato(l.resumen),l.diagrama.nodos.length?diagrama(l.diagrama):null,
+    l.pasos.length?[h('h3',{},'Qué hizo cada agente'),h('ul',{className:'pasos'},...l.pasos.map(p=>{const r=roles.find(r=>r.nombre===p.agente);return h('li',{c:r?.color||'cian'},h('span',{className:'punto'}),h('div',{},h('strong',{},p.agente),h('p',{},...linea(p.que)),h('p',{className:'tenue'},...linea(p.porque))))}))]:null,
+    l.codigo.length?[h('h3',{},'El código clave'),...l.codigo.map(c=>h('figure',{},h('figcaption',{},c.archivo),h('pre',{},c.codigo),h('p',{},...linea(c.explicacion))))]:null,
+    l.conceptos.length?[h('h3',{},'Para llevarte'),h('dl',{},...l.conceptos.flatMap(c=>[h('dt',{},...linea(c.nombre)),h('dd',{},...linea(c.explicacion))]))]:null,
+    op.length?[h('h3',{},'¿Quedó claro?'),h('p',{},...linea(q.enunciado)),h('div',{className:'quiz'},...op),nota]:null)}
+function s(tag,props,...hijos){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);e.append(...hijos);return e}
+// Una columna en orden: las flechas al siguiente paso bajan y las demás rodean por la derecha.
+function diagrama(d){const limpio=(t,n)=>{t=t.replaceAll('`','');return t.length>n?t.slice(0,n-1)+'…':t},N=d.nodos.map(n=>({...n,t:limpio(n.texto,42)})),pos=new Map(N.map((n,i)=>[n.id,i])),A=Math.max(150,...N.map(n=>n.t.length*7.4+32)),H=38,G=36,y=i=>2+i*(H+G),out=[];let W=A+4,carril=0;const usados=new Set,letreros=[];
+  for(const f of d.flechas){const a=pos.get(f.de),b=pos.get(f.a),t=limpio(f.texto,30);if(a==null||b==null)continue;
+    if(b===a+1&&!usados.has(a)){usados.add(a);const x=A/2,y1=y(a)+H,y2=y(b);out.push(s('path',{class:'fl',d:`M${x} ${y1+3}V${y2-3}M${x-4} ${y2-8}L${x} ${y2-3}L${x+4} ${y2-8}`}));if(t){out.push(s('text',{class:'et',x:x+12,y:(y1+y2)/2+4},t));W=Math.max(W,x+16+t.length*6.8)}}
+    else{const k=34+carril++*20,y1=y(a)+H/2+5,y2=y(b)+H/2-5,x=A+5;out.push(s('path',{class:'fl',d:`M${x} ${y1}C${x+k} ${y1} ${x+k} ${y2} ${x} ${y2}M${x+5} ${y2-5}L${x} ${y2}L${x+6} ${y2+4}`}));let ly=(y1+y2)/2+4;while(letreros.some(z=>Math.abs(z-ly)<16))ly+=16;letreros.push(ly);if(t){const lx=x+k*.75+8;out.push(s('text',{class:'et',x:lx,y:ly},t));W=Math.max(W,lx+t.length*6.8+4)}else W=Math.max(W,x+k)}}
+  const alto=Math.max(y(N.length-1)+H+2,...letreros.map(z=>z+6)),txt=N.map(n=>n.t).join(', luego ');
+  return h('figure',{className:'diagrama'},s('svg',{viewBox:`0 0 ${W} ${alto}`,style:`width:${W}px`,role:'img','aria-label':'Diagrama: '+txt},...N.map((n,i)=>s('g',{class:n.cambio?'nodo cambio':'nodo'},s('rect',{x:2,y:y(i),width:A,height:H,rx:9}),s('text',{x:A/2+2,y:y(i)+H/2+4.5,'text-anchor':'middle'},n.t))),...out),N.some(n=>n.cambio)?h('figcaption',{},h('span',{className:'muestra'}),'Lo que cambió ahora'):null)}
+
+/* Pantallas de configuración */
+const remoto=p=>!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(p.url);
+const SERVICIOS=[['OpenRouter','https://openrouter.ai/api/v1'],['Qwen (Alibaba Cloud)','https://dashscope-intl.aliyuncs.com/compatible-mode/v1'],['DeepSeek','https://api.deepseek.com/v1'],['llama.cpp en este equipo','http://localhost:8080/v1'],['Otro','']];
+let otroAbierto=false;
+function otroServidor(listo){const d={nombre:SERVICIOS[0][0],url:SERVICIOS[0][1],clave:''},n=h('input',{value:d.nombre,maxLength:40,required:true,oninput:e=>d.nombre=e.target.value}),u=h('input',{value:d.url,required:true,spellcheck:false,placeholder:'https://ejemplo.com/v1',oninput:e=>d.url=e.target.value}),b=h('button',{className:'borde'},'Conectar');
+  const tipo=h('select',{onchange:e=>{const[a,x]=SERVICIOS[e.target.value];d.nombre=n.value=a==='Otro'?'':a;d.url=u.value=x}},...SERVICIOS.map(([t],i)=>h('option',{value:i},t)));
+  return h('details',{className:'otro',open:otroAbierto,ontoggle:e=>otroAbierto=e.target.open},h('summary',{},'Conectar otro servicio o servidor'),h('p',{className:'nota'},'Sirve cualquiera compatible con la API de OpenAI. La clave se guarda solo en este equipo, en un archivo que únicamente tu usuario puede leer.'),
+    h('form',{onsubmit:intentar(async e=>{e.preventDefault();if(b.disabled)return;b.disabled=true;b.textContent='Comprobando';try{const id=await invoke('agregar_servidor',d);otroAbierto=false;await buscarModelos('abiertos');listo(id)}finally{b.disabled=false;b.textContent='Conectar'}})},campo('o-tipo','Servicio',tipo),campo('o-nombre','Nombre',n),campo('o-url','Dirección',u),campo('o-clave','Clave de API, si la pide',h('input',{type:'password',autocomplete:'off',oninput:e=>d.clave=e.target.value})),h('div',{className:'acciones'},b)))}
+/* Relevo: quién sigue cuando a un modelo se le acaban los tokens */
+const relevoDe=p=>{const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];return{motor:p.id,modelo:m.id,esfuerzo:m.normal}};
+function ordenarRelevos(){const v=ajustes.relevos||[],n=[...v.filter(r=>ajustes.proveedores.includes(r.motor)),...conectados().filter(p=>p.modelos.length&&!v.some(r=>r.motor===p.id)).map(relevoDe)],cambio=JSON.stringify(n)!==JSON.stringify(v);ajustes.relevos=n;return cambio}
+function relevos(elegidos){const v=ajustes.relevos||[],lista=h('ol',{className:'relevos'}),pinta=()=>lista.replaceChildren(...ajustes.relevos.filter(r=>elegidos.has(r.motor)).map((r,i,xs)=>{const p=catalogo?.find(p=>p.id===r.motor),s=h('select',{'aria-label':'Modelo de relevo de '+(p?.nombre||r.motor),onchange:e=>{const m=p.modelos.find(m=>m.id===e.target.value);Object.assign(r,{modelo:m.id,esfuerzo:m.normal})}},...(p?.modelos.some(m=>m.id===r.modelo)?[]:[h('option',{value:r.modelo},r.modelo)]),...(p?.modelos||[]).map(m=>h('option',{value:m.id},m.nombre)));s.value=r.modelo;
+      return h('li',{},h('span',{},p?.nombre||r.motor),s,h('button',{type:'button',className:'icono',disabled:!i,title:'Subir','aria-label':'Subir '+(p?.nombre||r.motor),onclick:()=>{const t=ajustes.relevos,a=t.indexOf(r),b=t.indexOf(xs[i-1]);[t[a],t[b]]=[t[b],t[a]];pinta()}},icono('arriba')))}));
+  if(v.length)pinta();lista.hidden=!!ajustes.sin_relevo;
+  return h('fieldset',{className:'seccion'},h('legend',{},'Si un modelo se queda sin tokens'),h('label',{className:'opcion'},h('input',{type:'checkbox',checked:!ajustes.sin_relevo,onchange:e=>{ajustes.sin_relevo=!e.target.checked;lista.hidden=!e.target.checked}}),h('span',{},h('strong',{},'Seguir con otro automáticamente'),h('span',{className:'tenue'},'El siguiente de la lista con tokens retoma el trabajo en la misma copia. El agotado se vuelve a probar a los 30 minutos.'))),lista)}
+const guardarAjustes=()=>invoke('guardar_ajustes',{ajustes});
+const conectados=()=>catalogo?.filter(p=>ajustes.proveedores.includes(p.id))||[];
+const enEquipo=()=>roles.filter(r=>r.activo&&(r.tipo!=='tutor'||ajustes.proyectos[proyecto]?.aprender));
+function pantalla(...hijos){$('menu').matches(':popover-open')&&$('menu').hidePopover();$('cuerpo').hidden=true;$('pantalla').hidden=false;$('pantalla').replaceChildren(h('div',{},...hijos));$('pantalla').scrollTop=0}
+function salir(){avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;hiloFirma='';todo();proyecto&&$('texto').focus()}
+const opcion=(name,value,actual,titulo,texto,alCambiar)=>h('label',{className:'opcion'},h('input',{type:'radio',name,value,checked:value===actual,onchange:()=>alCambiar(value)}),h('span',{},h('strong',{},titulo),h('span',{className:'tenue'},texto)));
+const FORMATOS={propio:['Propio','Es tuyo y trabajas solo. Soluciones simples y directas.'],grupal:['Grupal','Lo comparten varias personas. Cambios acotados que no pisan el trabajo del resto.'],estudio:['Curso o estudio','Código que puedas entender y defender en una entrega.'],trabajo:['Trabajo o cliente','Prioriza la estabilidad y avisa antes de cambiar algo delicado.'],abierto:['Código abierto','Sigue las guías del repositorio y mantiene cambios pequeños.']};
+const NIVELES={inicial:'Estoy empezando',intermedio:'Ya programo',avanzado:'Tengo experiencia'};
+const campo=(id,t,el)=>{el.id=id;return h('div',{className:'campo'},h('label',{htmlFor:id},t),el)};
+function camposProyecto(c){const nivel=h('select',{onchange:e=>c.nivel=e.target.value},...Object.entries(NIVELES).map(([k,t])=>h('option',{value:k},t)));nivel.value=c.nivel;const caja=campo('p-nivel','Tu nivel, para ajustar las explicaciones',nivel);caja.hidden=!c.aprender;
+  const modo=v=>{c.aprender=v==='si';caja.hidden=!c.aprender};
+  return[h('fieldset',{},h('legend',{},'Qué tipo de proyecto es'),...Object.entries(FORMATOS).map(([k,[t,d]])=>opcion('formato',k,c.formato,t,d,v=>c.formato=v))),
+    h('fieldset',{},h('legend',{},'Cómo quieres trabajar'),opcion('modo','no',c.aprender?'si':'no','Automático','El equipo trabaja y te resume el resultado.',modo),opcion('modo','si',c.aprender?'si':'no','Aprender mientras avanza','Un Tutor explica cada trabajo con diagramas, código comentado y una pregunta. Gasta más tokens y tarda un poco más.',modo),caja),
+    campo('p-notas','Indicaciones para los agentes (opcional)',h('textarea',{value:c.notas,maxLength:4000,placeholder:'Por ejemplo: usamos Python 3.12 y los commits van en español',oninput:e=>c.notas=e.target.value}))]}
+const base=()=>({formato:'propio',aprender:false,nivel:'inicial',notas:''});
+function formatoProyecto(p){const nuevo=!ajustes.proyectos[p],c={...base(),...ajustes.proyectos[p]};
+  pantalla(h('h1',{},nombreDe(p)),h('p',{className:'tenue'},nuevo?'Cuéntale al equipo cómo es este proyecto. Puedes cambiarlo después.':'Se aplica desde el próximo mensaje.'),h('form',{onsubmit:intentar(async e=>{e.preventDefault();ajustes.proyectos[p]=c;await guardarAjustes();salir()})},...camposProyecto(c),h('div',{className:'acciones'},h('button',{className:'blanco'},nuevo?'Empezar':'Guardar'),nuevo?null:h('button',{type:'button',onclick:salir},'Cancelar'))))}
+let revisando=false;
+let elegidosAhora=null;
+const enAjustes=()=>!$('pantalla').hidden&&!!$('pantalla').querySelector('.proveedores');
+async function buscarModelos(solo){revisando=true;const partes=['claude','codex','gemini','abiertos'],antes=catalogo||[],previa=j=>antes.filter(p=>partes.indexOf(p.id)===j||j===3&&!partes.includes(p.id)),v=partes.map((x,j)=>solo&&x!==solo?previa(j):null);
+  await Promise.all(partes.map(async(parte,i)=>{if(v[i])return;try{v[i]=await invoke('catalogo',{parte})}catch(e){v[i]=[];error(e)}
+    // Mientras falta una parte se mantiene lo que ya se sabía de ella.
+    catalogo=v.flatMap((x,j)=>x||previa(j));
+    if(v.every(Boolean))revisando=false;
+    if(!ajustes.configurado&&elegidosAhora)v[i].forEach(p=>p.falta?elegidosAhora.delete(p.id):antes.some(a=>a.id===p.id&&!a.falta)||elegidosAhora.add(p.id));
+    if(enAjustes()&&!document.activeElement?.closest('.otro'))configuracion(elegidosAhora);else if(!$('cuerpo').hidden)panel()}));revisando=false}
+let previos=null;
+function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);const primera=!ajustes.configurado,pinta=()=>configuracion(elegidos);document.body.classList.toggle('primera',primera);
+  if(!elegidos){elegidos=new Set(ajustes.proveedores);if(primera)catalogo?.forEach(p=>p.falta||elegidos.add(p.id))}elegidosAhora=elegidos;
+  const fila=p=>{const listo=!p.falta,on=elegidos.has(p.id);return h('li',{},h('div',{},h('strong',{},p.nombre),h('span',{className:'tenue'},listo?`Listo para usar, con ${p.modelos.length} ${p.modelos.length===1?'modelo':'modelos'}. ${!p.url?'':remoto(p)?'Tu código se envía a '+new URL(p.url).host+'.':'Funciona en tu equipo, sin límite de uso.'}`:p.falta),
+      !p.entrar?null:p.url?h('span',{className:'orden'},'Prueba en una terminal con ',h('code',{},p.entrar),' y revisa de nuevo.'):h('span',{className:'orden'},'Ejecuta en una terminal ',h('code',{},p.entrar),' y revisa de nuevo.')),
+    p.propio?h('button',{type:'button',className:'tenue',onclick:intentar(async()=>{await invoke('quitar_servidor',{id:p.id});elegidos.delete(p.id);catalogo=catalogo.filter(x=>x!==p);ajustes.proveedores=ajustes.proveedores.filter(x=>x!==p.id);if(!primera){reasignar();ordenarRelevos();await guardarAjustes();guardarRoles()}pinta()})},'Quitar'):null,
+    listo||on?h('button',{type:'button',className:'borde','aria-pressed':on,'aria-label':(on?'Desconectar ':'Conectar ')+p.nombre,onclick:()=>{on?elegidos.delete(p.id):elegidos.add(p.id);pinta()}},on?[icono('ok'),'Conectado']:'Conectar'):null)};
+  const util=catalogo?.some(p=>!p.falta&&elegidos.has(p.id));
+  pantalla(h('h1',{},primera?'Conecta tus modelos':'Ajustes'),h('p',{className:'tenue'},'NexoADE usa los programas que ya tienes instalados, con tu propia sesión. También puedes sumar modelos abiertos.'),
+    h('ul',{className:'proveedores'},...(catalogo||[]).map(fila),revisando?h('li',{className:'tenue'},'Buscando modelos en tu equipo'):null),otroServidor(id=>{elegidos.add(id);pinta()}),primera?null:relevos(elegidos),
+    h('div',{className:'acciones'},h('button',{className:'blanco',disabled:!util,onclick:intentar(async()=>{ajustes={...ajustes,configurado:true,proveedores:[...elegidos]};reasignar();ordenarRelevos();await guardarAjustes();await invoke('guardar_roles',{roles});document.body.classList.remove('primera');if(primera)inicio();else salir()})},primera?'Continuar':'Guardar'),
+      primera?null:h('button',{onclick:()=>{ajustes={...previos,proveedores:ajustes.proveedores};salir()}},'Cancelar'),h('button',{disabled:revisando,onclick:()=>{buscarModelos();pinta()}},revisando?'Revisando':'Revisar de nuevo')),
+    !revisando&&!util?h('p',{className:'nota'},'Conecta al menos uno para continuar.'):null)}
+// Nadie queda con un modelo que se acaba de desconectar.
+function reasignar(){const p=conectados().find(p=>p.modelos.length);if(!p)return;const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];for(const r of roles)if(!ajustes.proveedores.includes(r.motor))Object.assign(r,{motor:p.id,modelo:m.id,esfuerzo:m.normal})}
+function nuevaIdea(){const c=base(),d={padre:pref('padre')||'',nombre:'',idea:''},lugar=h('span',{className:'tenue'},d.padre||'Aún no eliges un lugar'),b=h('button',{className:'blanco'},'Empezar entrevista');
+  const elegir=intentar(async()=>{const p=await invoke('elegir_carpeta');if(p){d.padre=p;pref('padre',p);lugar.textContent=p}});
+  pantalla(h('h1',{},'Crear desde una idea'),h('p',{className:'tenue'},'El Director te hará preguntas y cuestionará la idea hasta tener un plan claro. No se programa nada hasta que lo apruebes.'),
+    h('form',{onsubmit:intentar(async e=>{e.preventDefault();if(b.disabled)return;if(!d.padre)throw'Elige dónde crear la carpeta del proyecto.';b.disabled=true;
+      try{const p=await invoke('crear_proyecto',d);ajustes.proyectos[p]=c;if(!proyectos.includes(p))proyectos.push(p);await guardarAjustes();ideas[p]=true;borradores[p+'|']=d.idea;irA(p,null);await $('componer').onsubmit(new Event('submit'))}finally{b.disabled=false}})},
+      campo('i-idea','Tu idea',h('textarea',{required:true,placeholder:'Qué quieres crear, para quién y qué problema resuelve. Da lo mismo si aún está desordenado.',oninput:e=>d.idea=e.target.value})),
+      campo('i-nombre','Nombre de la carpeta',h('input',{required:true,maxLength:60,placeholder:'mi-proyecto',spellcheck:false,oninput:e=>d.nombre=e.target.value})),
+      h('div',{className:'lugar'},h('button',{type:'button',className:'borde',onclick:elegir},'Elegir lugar'),lugar),...camposProyecto(c),
+      h('div',{className:'acciones'},b,h('button',{type:'button',onclick:salir},'Cancelar'))));$('i-idea').focus()}
+function menuAbrir(ancla){const ir=f=>()=>{$('menu').hidePopover();f()};abrirMenu(ancla,'',[h('button',{className:'rama',title:'Ctrl+T',onclick:ir(abrir)},icono('carpeta'),h('span',{},'Abrir una carpeta')),h('button',{className:'rama',onclick:ir(nuevaIdea)},icono('idea'),h('span',{},'Crear desde una idea'))])}
+
+function componer(){const m=chat(),viva=m?.estado==='viva';$('componer').hidden=!proyecto;const b=$('enviar');b.replaceChildren(icono(viva?'parar':'subir'));b.setAttribute('aria-label',viva?'Detener':'Enviar');b.title=viva?'Detener al equipo':'Enviar (Enter)';
+  $('texto').placeholder=(m?m.entrevista:ideas[proyecto])?'Responde o cuéntame más de tu idea':'Pregunta algo o pide un cambio';const on=enEquipo();$('equipo').replaceChildren(h('span',{className:'puntos'},...on.map(r=>h('span',{className:'punto',c:r.color}))),`Equipo de ${on.length}`);
+  const e=$('entrega');e.hidden=!m||viva||!m.hay_cambios;if(!e.hidden){leerDiff(m);const d=diffs[m.id],id=m.id,q='tirar'+id,listo=m.estado==='espera'&&!m.observaciones;
+    e.replaceChildren(h('span',{},m.observaciones?'Cambios con observaciones':listo?'Cambios listos':'Cambios sin terminar'),d?.texto!=null?h('span',{className:'tenue'},`${d.archivos} ${d.archivos===1?'archivo':'archivos'} `,h('span',{className:'suma'},'+'+d.mas),' ',h('span',{className:'resta'},'−'+d.menos)):null,h('span',{className:'hueco'}),
+      h('button',{onclick:()=>{vista='cambios';ver('panel',true)}},'Ver'),h('button',{className:'peligro',onclick:intentar(async()=>{if(confirmar!==q){confirmar=q;return componer()}confirmar=null;await invoke('descartar',{id})})},confirmar===q?'Sí, descartar':'Descartar'),
+      h('button',{className:listo?'blanco':'borde',title:'Crea un commit en una rama aparte',onclick:intentar(()=>invoke('guardar',{id}))},listo?'Guardar en rama':'Guardar igual'))}
+  contexto()}
+async function leerRepo(p=proyecto){if(!p)return;try{repos[p]=await invoke('repo',{proyecto:p});if(p===proyecto)contexto()}catch(e){console.error(e)}}
+addEventListener('focus',()=>leerRepo());
+function contexto(){const r=repos[proyecto];$('contexto').replaceChildren(...(proyecto?[h('span',{title:proyecto},icono('carpeta'),nombreDe(proyecto)),r===undefined?null:!r?h('span',{},icono('rama'),'Sin Git: solo conversación'):h('button',{type:'button',title:'Cambiar de rama','aria-haspopup':'true',onclick:e=>menuRamas(e.currentTarget)},icono('rama'),h('span',{},r.actual||'Sin rama')),r?.sin_commit?h('span',{title:'Archivos modificados en tu carpeta que aún no tienen commit'},`${r.sin_commit} sin commit`):null,r?.delante?h('span',{title:'Commits que aún no subes'},`↑ ${r.delante}`):null,r?.detras?h('span',{title:'Commits remotos que aún no traes'},`↓ ${r.detras}`):null,h('button',{type:'button',title:'Abrir una terminal en la carpeta del proyecto','aria-label':'Abrir una terminal en la carpeta del proyecto',onclick:()=>abrirTerminal(false)},icono('terminal'),h('span',{},'Terminal')),h('span',{className:'hueco'}),h('button',{type:'button',title:'Cambiar el tipo de proyecto y el modo',onclick:()=>formatoProyecto(proyecto)},h('span',{},(c=>FORMATOS[c.formato][0]+(c.aprender?', aprendiendo':', automático'))(ajustes.proyectos[proyecto]||base())))].filter(Boolean):[h('div',{className:'inicio'},h('button',{className:'blanco',onclick:abrir},'Abrir una carpeta'),h('button',{className:'borde',onclick:nuevaIdea},'Crear desde una idea'))]))}
+
+/* Panel dividido */
+// Se vuelve a leer con cada acción del equipo, de a una lectura por vez, para ver los cambios mientras ocurren.
+const claveDiff=m=>[m.estado,m.mensajes.length,m.notas.filter(n=>n.fin!=null).length,m.hay_cambios,m.worktree,m.acciones.length].join();
+async function leerDiff(m){const k=claveDiff(m),v=diffs[m.id];if(v?.k===k||v?.leyendo)return;diffs[m.id]={...v,leyendo:true};const d={k};
+  try{d.texto=await invoke('cambios',{id:m.id});d.por=porArchivo(d.texto);d.archivos=d.por.size;d.mas=d.menos=0;for(const a of d.por.values()){d.mas+=a.mas;d.menos+=a.menos}}catch(e){d.error=String(e)}
+  const igual=d.texto===v?.texto&&!d.error;diffs[m.id]=d;const x=chat();if(x?.id!==m.id)return;componer();if(vista==='cambios'&&!igual)panel();if(vista==='archivos')recargarArchivos();if(claveDiff(x)!==k&&vista!=='agentes')setTimeout(()=>chat()===x&&leerDiff(x),500)}
+// Ruta, tipo de cambio y líneas nuevas de cada archivo de un diff.
+function porArchivo(t){const r=new Map;for(const b of t.split(/^(?=diff --git )/m)){if(!b.startsWith('diff --git '))continue;const ls=b.trimEnd().split('\n'),i=ls.findIndex(l=>l.startsWith('@@')),cab=ls.slice(0,i<0?undefined:i),q=(p)=>cab.find(l=>l.startsWith(p))?.slice(p.length).replace(/\t$/,'');
+    const ruta=q('+++ b/')??q('--- a/')??(ls[0].match(/ b\/(.*)$/)||[,ls[0]])[1],a={tipo:cab.some(l=>l.startsWith('new file'))?'nuevo':cab.some(l=>l.startsWith('deleted file'))?'borrado':'cambiado',lineas:i<0?['Sin contenido de texto']:ls.slice(i),nuevas:new Set,mas:0,menos:0};let n=0;
+    if(i>=0)for(const l of a.lineas){const h=l.match(/^@@ -\S+ \+(\d+)/);if(h)n=+h[1];else if(l[0]==='+'){a.nuevas.add(n++);a.mas++}else if(l[0]==='-')a.menos++;else if(l[0]===' ')n++}
+    r.set(ruta,a)}return r}
+const lineasDiff=c=>h('div',{className:'codigo'},...c.slice(0,1500).map(l=>h('div',{className:l[0]==='+'?'mas':l[0]==='-'?'menos':l[0]==='@'?'tenue':''},l||' ')),c.length>1500?h('div',{className:'tenue'},`Hay ${c.length-1500} líneas más`):null);
+const TIPOS={nuevo:'Nuevo',borrado:'Borrado',cambiado:'Modificado'};
+function verDiff(m){leerDiff(m);const d=diffs[m.id];if(d.error)return h('p',{className:'nada'},d.error);if(d.texto==null)return h('p',{className:'nada'},'Leyendo cambios');if(!d.texto.trim())return h('p',{className:'nada'},m.estado==='viva'?'El equipo aún no cambia archivos. Aparecerán aquí a medida que los edite.':'No hay cambios sin guardar en este chat.');
+  return h('div',{id:'diff'},...[...d.por].map(([ruta,a])=>h('div',{},h('h3',{},h('button',{title:a.tipo==='borrado'?TIPOS.borrado:'Ver el archivo',disabled:a.tipo==='borrado',onclick:()=>mostrarArchivo(ruta)},ruta),h('span',{className:'tenue'},TIPOS[a.tipo]+' ',h('span',{className:'suma'},'+'+a.mas),' ',h('span',{className:'resta'},'−'+a.menos))),lineasDiff(a.lineas))))}
+
+/* Archivos */
+const E={k:null,abiertas:new Set,hijos:new Map,sel:null,texto:null,error:null,modo:'contenido'},expl=h('div',{id:'explorador'});
+const donde=()=>({id:chat()?.id??null,proyecto});
+const cambiosDe=()=>diffs[chat()?.id]?.por||new Map;
+async function abrirCarpeta(ruta){const k=E.k;try{const v=await invoke('carpeta',{...donde(),ruta});if(k===E.k)E.hijos.set(ruta,v)}catch(e){if(k===E.k){E.hijos.delete(ruta);E.abiertas.delete(ruta);if(!ruta)E.error=String(e)}}}
+async function leerArchivo(){const k=E.k,ruta=E.sel;if(!ruta)return;let texto=null,error=null;try{texto=await invoke('leer',{...donde(),ruta})}catch(e){error=String(e)}if(k===E.k&&ruta===E.sel)Object.assign(E,{texto,error})}
+async function recargarArchivos(){await Promise.all(['',...E.abiertas].map(abrirCarpeta).concat(leerArchivo()));if(vista==='archivos')pintarArchivos()}
+async function mostrarArchivo(ruta,modo='contenido'){vista='archivos';prepararArchivos();const p=ruta.split('/').slice(0,-1);p.forEach((_,i)=>E.abiertas.add(p.slice(0,i+1).join('/')));Object.assign(E,{sel:ruta,texto:null,error:null,modo});panel();await recargarArchivos();expl.querySelector('.fila-arbol[aria-current=true]')?.scrollIntoView({block:'nearest'})}
+// Al pasar de tu carpeta a la copia del equipo se conservan las carpetas abiertas y el archivo elegido.
+function prepararArchivos(){const m=chat(),k=proyecto+'|'+(m?.worktree||'');if(E.k===k)return false;if(!E.k?.startsWith(proyecto+'|')){E.abiertas.clear();E.sel=E.texto=null}E.k=k;E.error=null;E.hijos.clear();return true}
+function pintarArchivos(){const m=chat(),cs=cambiosDe(),ar=expl.querySelector('.arbol')?.scrollTop||0,vi=expl.querySelector('.visor .codigo'),pos=[vi?.scrollTop||0,vi?.scrollLeft||0],mismo=expl.dataset.sel===E.sel+E.modo,tocadas=new Set([...cs.keys()].flatMap(r=>r.split('/').slice(0,-1).map((_,i,p)=>p.slice(0,i+1).join('/'))));
+  const foco=document.activeElement?.dataset?.ruta;
+  const rama=(ruta,n)=>(E.hijos.get(ruta)||[]).flatMap(e=>{const r=ruta?ruta+'/'+e.nombre:e.nombre,ab=E.abiertas.has(r),c=cs.get(r);
+    return[h('button',{className:'fila-arbol'+(c?' '+c.tipo:''),'data-ruta':r,title:c?`${r}: ${TIPOS[c.tipo].toLowerCase()}`:r,style:`padding-left:${10+n*15}px`,...(e.carpeta?{'aria-expanded':ab}:{'aria-current':r===E.sel}),onclick:async()=>{if(!e.carpeta){Object.assign(E,{sel:r,texto:null,error:null,modo:'contenido'});await leerArchivo()}else if(ab)E.abiertas.delete(r);else{E.abiertas.add(r);await abrirCarpeta(r)}pintarArchivos()}},icono(e.carpeta?(ab?'abajo':'lateral'):'archivo'),h('span',{},e.nombre),c||e.carpeta&&tocadas.has(r)?h('span',{className:'punto',c:c?.tipo==='nuevo'?'verde':'ambar'}):null),...(e.carpeta&&ab?rama(r,n+1):[])]});
+  const c=cs.get(E.sel),ver=c&&(E.modo==='cambios'||c.tipo==='borrado'),ls=E.texto?.replace(/\n$/,'').split('\n');
+  const visor=E.sel?h('section',{className:'visor','aria-label':'Contenido de '+E.sel},h('header',{},h('strong',{title:E.sel},E.sel),c?h('div',{className:'vistas mini'},...[['contenido','Contenido'],['cambios','Cambios']].map(([k,t])=>h('button',{'aria-pressed':(ver?'cambios':'contenido')===k,onclick:()=>{E.modo=k;pintarArchivos()}},t))):null,h('button',{className:'cerrar','aria-label':'Cerrar archivo',onclick:()=>{E.sel=null;pintarArchivos()}},icono('x'))),
+    ver?lineasDiff(c.lineas):E.error?h('p',{className:'nada'},E.error):ls?h('div',{className:'codigo numerado'},...ls.slice(0,6000).map((l,i)=>h('div',{className:c?.nuevas.has(i+1)?'mas':''},l||' ')),ls.length>6000?h('div',{className:'tenue'},`Hay ${ls.length-6000} líneas más`):null):h('p',{className:'nada'},'Leyendo')):null;
+  expl.dataset.sel=E.sel+E.modo;
+  expl.replaceChildren(h('div',{className:'lugar-arbol'},h('span',{title:m?.worktree||proyecto},m?.worktree?'Copia del equipo, con cambios sin guardar':'Tu carpeta'),h('button',{title:'Abrir una terminal en esta carpeta',onclick:()=>abrirTerminal(true)},icono('terminal'),'Terminal')),h('div',{className:'reparto'+(E.sel?' con-visor':'')},h('nav',{className:'arbol','aria-label':'Archivos'},...(E.hijos.has('')?rama('',0):[h('p',{className:'nada'},E.error||'Leyendo')])),visor));
+  expl.querySelector('.arbol').scrollTop=ar;const nv=expl.querySelector('.visor .codigo');if(nv&&mismo){nv.scrollTop=pos[0];nv.scrollLeft=pos[1]}
+  if(foco)[...expl.querySelectorAll('[data-ruta]')].find(b=>b.dataset.ruta===foco)?.focus({preventScroll:true})}
+const abrirTerminal=intentar(copia=>invoke('terminal',{id:copia?chat()?.id??null:null,proyecto}));
+function panel(){const m=chat(),p=$('panel');p.hidden=$('divisor').hidden=!ventana.panel||!proyecto;if(p.hidden)return;
+  const vistas=()=>h('div',{className:'vistas',role:'tablist'},...[['agentes','Agentes'],['archivos','Archivos'],['cambios','Cambios']].map(([k,t])=>{const n=k==='cambios'&&m?diffs[m.id]?.archivos:0;return h('button',{role:'tab','aria-selected':vista===k,onclick:()=>{vista=k;panel()}},t,n?h('small',{},n):null)}));
+  if(m?.worktree)leerDiff(m);
+  // El explorador se conserva entre avisos del equipo, para no perder el desplazamiento ni el foco.
+  if(vista==='archivos'){const otra=prepararArchivos();if(expl.parentNode===p){p.firstElementChild.replaceWith(vistas());if(otra)recargarArchivos()}else{p.replaceChildren(vistas(),expl);pintarArchivos();recargarArchivos()}return}
+  const pos=new Map([...p.querySelectorAll('.registro')].map(e=>[e.dataset.rol,e.scrollHeight-e.scrollTop-e.clientHeight<40?-1:e.scrollTop])),top=$('diff')?.scrollTop;let cuerpo;
+  if(vista==='cambios')cuerpo=m?verDiff(m):h('p',{className:'nada'},'Aquí verás el código que cambie el equipo.');
+  else cuerpo=h('div',{id:'agentes'},...(m?m.roles.filter(r=>r.activo||m.notas.some(n=>n.rol===r.id)):enEquipo()).map(r=>{
+    const ns=m?m.notas.filter(n=>n.rol===r.id):[],n=ns.at(-1),viva=n&&n.fin==null,k=m?.id+r.id,ab=ns.length>0&&!plegado[k];
+    const xs=ab?[...ns.map(n=>[n.inicio,n.texto,1]),...m.acciones.filter(a=>a.rol===r.id).map(a=>[a.t,a.texto]),...(r.tipo==='editor'?[]:m.mensajes.filter(s=>s.rol===r.id).map(s=>[s.t,s.texto]))].sort((a,b)=>a[0]-b[0]).slice(-250):[];
+    return h('section',{className:'agente'+(ab?' abierto':'')+(viva?' vivo':''),c:r.color},h('button',{'aria-expanded':ab,disabled:!ns.length,'data-agente':r.id},h('span',{className:'punto'+(viva?' late':'')}),r.nombre,h('span',{className:'tenue'},nombreModelo(r)),h('span',{className:'estado','data-vivo':viva?n.inicio:''},viva?reloj(ahora(m)-n.inicio):n?'Terminó':'En espera')),
+      ab?h('ul',{className:'registro','data-rol':r.id},...xs.map(([,t,f])=>h('li',{className:f?'fase':''},linea(t)))):null)}));
+  p.replaceChildren(vistas(),cuerpo);
+  p.querySelectorAll('.registro').forEach(e=>{const s=pos.get(e.dataset.rol)??-1;e.scrollTop=s<0?e.scrollHeight:s});if(top&&$('diff'))$('diff').scrollTop=top}
+// El panel se redibuja con cada acción: escuchar en el contenedor evita perder un clic a medias.
+const plegar=e=>{const id=e.target.closest('[data-agente]:not(:disabled)')?.dataset.agente;if(!id||e.type==='keydown'&&e.key!=='Enter'&&e.key!==' ')return;if(e.type==='keydown')e.preventDefault();const k=chat().id+id;plegado[k]=!plegado[k];panel();if(e.type==='keydown')$('panel').querySelector(`[data-agente="${id}"]`)?.focus()};
+$('panel').onpointerdown=$('panel').onkeydown=plegar;
+addEventListener('focus',()=>{if(vista==='archivos'&&!$('panel').hidden&&expl.parentNode)recargarArchivos()});
+setInterval(()=>{const m=chat();if(m?.estado==='viva')document.querySelectorAll('#panel [data-vivo]').forEach(e=>{if(e.dataset.vivo!=='')e.textContent=reloj(ahora(m)-e.dataset.vivo)})},1000);
+function ver(k,v=!ventana[k]){ventana[k]=v;pref(k,v);lado();panel()}
+const ancho=px=>{const v=Math.round(Math.min(Math.max(px,280),$('cuerpo').clientWidth*.7));$('panel').style.setProperty('--ancho',v+'px');pref('ancho',v)};
+$('divisor').onpointerdown=e=>{$('divisor').setPointerCapture(e.pointerId);$('divisor').onpointermove=e=>ancho($('cuerpo').getBoundingClientRect().right-e.clientX)};
+$('divisor').onpointerup=$('divisor').onpointercancel=()=>$('divisor').onpointermove=null;
+$('divisor').onkeydown=e=>{const d={ArrowLeft:30,ArrowRight:-30}[e.key];if(d)ancho($('panel').clientWidth+d)};
+
+/* Menús */
+function abrirMenu(ancla,clase,hijos){const m=$('menu');m.className=clase;m.replaceChildren(...hijos);if(!m.matches(':popover-open'))m.showPopover();
+  const a=ancla.getBoundingClientRect();m.style.left=Math.max(12,Math.min(a.left,innerWidth-m.offsetWidth-12))+'px';const abajo=a.top<innerHeight/2;m.style.top=abajo?a.bottom+8+'px':'auto';m.style.bottom=abajo?'auto':innerHeight-a.top+8+'px'}
+function menuRamas(ancla){const p=proyecto,lista=h('div',{}),filtro=h('input',{className:'filtro',placeholder:'Buscar o crear una rama','aria-label':'Buscar o crear una rama',spellcheck:false});let primera;
+  const ir=(rama,crear)=>intentar(async()=>{$('menu').hidePopover();await invoke('cambiar_rama',{proyecto:p,rama,crear});await leerRepo(p)})();
+  const pintar=()=>{const r=repos[p],q=filtro.value.trim();if(!r)return;const xs=r.ramas.filter(x=>x.nombre.toLowerCase().includes(q.toLowerCase())),existe=r.ramas.some(x=>x.nombre===q);primera=existe?()=>ir(q,false):q&&!xs.length?()=>ir(q,true):xs.length===1&&!xs[0].ocupada?()=>ir(xs[0].nombre,false):null;
+    lista.replaceChildren(...xs.slice(0,80).map(x=>{const aqui=x.nombre===r.actual;return h('button',{className:'rama',disabled:x.ocupada||aqui,title:x.nombre,onclick:()=>ir(x.nombre,false)},icono(aqui?'ok':'rama'),h('span',{},x.nombre),aqui?h('small',{},'Estás aquí'):x.ocupada?h('small',{},'La usa un chat'):x.remota?h('small',{},'Remota'):null)}),
+      ...(q&&!existe?[h('button',{className:'rama',onclick:()=>ir(q,true)},icono('mas'),h('span',{},`Crear rama ${q}`))]:[]))};
+  filtro.oninput=pintar;filtro.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();primera?.()}};pintar();abrirMenu(ancla,'ramas',[filtro,lista]);filtro.focus();leerRepo(p).then(pintar)}
+
+/* Modelos */
+const proveedor=r=>catalogo?.find(p=>p.id===r.motor),modelo=r=>proveedor(r)?.modelos.find(m=>m.id===r.modelo);
+const nombreModelo=r=>(modelo(r)?.nombre||r.modelo)+(r.esfuerzo?' '+(ESFUERZOS[r.esfuerzo]||r.esfuerzo).toLowerCase():'');
+function selectores(r,alCambiar){const cambiar=f=>e=>{f(e.target.value);guardarRoles();alCambiar()};
+  const m=h('select',{'aria-label':'Modelo de '+r.nombre,onchange:cambiar(v=>{const[motor,...id]=v.split('|');r.motor=motor;r.modelo=id.join('|');const n=modelo(r);if(!n.esfuerzos.includes(r.esfuerzo))r.esfuerzo=n.normal})},
+    ...(modelo(r)&&ajustes.proveedores.includes(r.motor)?[]:[h('option',{value:r.motor+'|'+r.modelo},r.modelo+(revisando||!catalogo?'':' (no disponible)'))]),...conectados().filter(p=>p.modelos.length).map(p=>h('optgroup',{label:p.nombre},...p.modelos.map(x=>h('option',{value:p.id+'|'+x.id},x.nombre)))));m.value=r.motor+'|'+r.modelo;
+  const xs=modelo(r)?.esfuerzos||(r.esfuerzo?[r.esfuerzo]:[]),e=h('select',{'aria-label':'Esfuerzo de '+r.nombre,disabled:!xs.length,onchange:cambiar(v=>r.esfuerzo=v)},...(xs.length?[...(xs.includes(r.esfuerzo)?[]:[h('option',{value:''},'Normal')]),...xs.map(x=>h('option',{value:x},ESFUERZOS[x]||x))]:[h('option',{},'Único')]));if(xs.length)e.value=r.esfuerzo||'';
+  return[m,e]}
+const faltantes=()=>catalogo?conectados().filter(p=>p.falta).map(p=>h('p',{className:'nota'},`${p.nombre}: ${p.falta}`)):[h('p',{className:'nota'},'Buscando modelos disponibles')];
+function menuModelos(){const on=enEquipo();abrirMenu($('equipo'),'',[h('div',{className:'modelos'},...on.flatMap(r=>[h('span',{},h('span',{className:'punto',c:r.color}),r.nombre),...selectores(r,()=>{menuModelos();panel()})])),...faltantes(),h('button',{onclick:()=>{$('menu').hidePopover();equipo();$('dialogo').showModal()}},'Editar equipo')])}
+
+/* Equipo */
+let relojRoles;
+const guardarRoles=()=>{componer();clearTimeout(relojRoles);relojRoles=setTimeout(intentar(()=>invoke('guardar_roles',{roles})),300)};
+function equipo(){const r=roles.find(r=>r.id===rolSel)||roles[0],[mo,es]=selectores(r,equipo);
+  $('dialogo').replaceChildren(h('div',{className:'dos'},h('nav',{},h('h2',{},'Equipo'),...roles.map(x=>h('button',{className:x.activo?'':'fuera',c:x.color,'aria-current':x===r,onclick:()=>{rolSel=x.id;equipo()}},h('span',{className:'punto'}),x.nombre)),
+    h('button',{className:'tenue',onclick:()=>{rolSel='r'+Date.now();roles.push({id:rolSel,nombre:'Rol nuevo',color:COLORES[roles.length%6],...(({motor,modelo,esfuerzo})=>({motor,modelo,esfuerzo}))(roles.find(r=>r.tipo==='director')),tipo:'control',activo:true,instrucciones:'Describe qué debe comprobar este rol.'});guardarRoles();equipo();$('r-n').select()}},icono('mas'),'Agregar rol')),
+    h('div',{},h('p',{className:'tenue'},TAREA[r.tipo]),campo('r-n','Nombre',h('input',{value:r.nombre,maxLength:30,onchange:e=>{r.nombre=e.target.value.trim()||'Sin nombre';guardarRoles();equipo()}})),h('div',{className:'par'},campo('r-m','Modelo',mo),campo('r-e','Esfuerzo',es)),...faltantes(),campo('r-i','Instrucciones',h('textarea',{value:r.instrucciones,oninput:e=>{r.instrucciones=e.target.value;guardarRoles()}})),
+      h('div',{className:'acciones'},['control','tutor'].includes(r.tipo)?h('button',{className:'borde',onclick:()=>{r.activo=!r.activo;guardarRoles();equipo()}},r.activo?'Sacar del equipo':'Incluir en el equipo'):null,h('span',{className:'hueco'}),h('button',{className:'blanco',onclick:()=>$('dialogo').close()},'Listo')))))}
+$('equipo').onclick=menuModelos;
+$('dialogo').onclose=()=>panel();
+$('dialogo').onclick=e=>{if(e.target===$('dialogo'))$('dialogo').close()};
+
+function todo(){pestanas();lado();hilo();componer();panel()}
+let enviando=false;
+$('componer').onsubmit=intentar(async e=>{e.preventDefault();const m=chat();if(m?.estado==='viva')return invoke('detener',{id:m.id});const texto=$('texto').value.trim();if(!texto||enviando)return;
+  const p=proyecto,k=clave();enviando=true;try{clearTimeout(relojRoles);await invoke('guardar_roles',{roles});const id=await invoke('enviar',{id:m?.id??null,proyecto:p,texto,entrevista:m?m.entrevista:!!ideas[p]});
+    delete borradores[k];delete ideas[p];if(clave()===k){$('texto').value='';irA(p,id)}else if(!m)abierto[p]??=id}finally{enviando=false}});
+$('texto').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(chat()?.estado!=='viva')$('componer').requestSubmit()}};
+$('texto').oninput=()=>{const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px'};
+$('abrir').onclick=()=>menuAbrir($('abrir'));$('ajustes').onclick=()=>configuracion();$('ajustes').append(icono('ajustes'));$('ver-lado').onclick=()=>ver('lado');$('ver-panel').onclick=()=>ver('panel');
+$('abrir').append(icono('mas'));$('ver-lado').append(icono('lado'));$('ver-panel').append(icono('panel'));
+document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;
+  const f=k==='t'?abrir:k==='w'?()=>proyecto&&cerrar(proyecto):k==='n'?()=>proyecto&&irA(proyecto,null):k==='b'?()=>ver('lado'):k==='j'?()=>ver('panel'):k==='e'?()=>{const ya=ventana.panel&&vista==='archivos';vista='archivos';ver('panel',!ya)}:k==='tab'&&n?()=>irA(proyectos[(i+(e.shiftKey?n-1:1))%n]):/^[1-9]$/.test(k)&&proyectos[k-1]?()=>irA(proyectos[k-1]):null;
+  if(f){e.preventDefault();f()}});
+
+intentar(async()=>{if(pref('ancho'))$('panel').style.setProperty('--ancho',pref('ancho')+'px');
+  let pendiente=false;await listen('mision',({payload:m})=>{recibir(m);if(pendiente)return;pendiente=true;requestAnimationFrame(()=>{pendiente=false;pestanas();lado();hilo();componer();panel()})});
+  buscarModelos().then(()=>{if(!ajustes.configurado||!$('pantalla').hidden)return;if(ordenarRelevos())guardarAjustes().catch(error);panel();if($('menu').matches(':popover-open')&&!$('menu').className)menuModelos();if($('dialogo').open)equipo()});
+  ajustes=await invoke('ajustes');roles=await invoke('roles');(await invoke('listar')).forEach(recibir);if(!pref('proyectos')){proyectos=[...new Set([...chats.values()].map(m=>m.repo))];proyecto=proyectos[0]??null}ajustes.configurado?inicio():configuracion()})();
+function inicio(){irA(proyecto,proyecto?suyos(proyecto)[0]?.id:undefined)}
