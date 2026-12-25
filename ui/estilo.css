@@ -38,9 +38,13 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .cerrar{padding:4px;color:var(--tenue);flex:none}
 .cerrar svg{width:12px;height:12px}
 
-#cuerpo{flex:1;display:flex;min-height:0}
+#cuerpo{flex:1;position:relative;min-height:0;overflow:hidden}
+#cuerpo>:is(nav,main,section){position:absolute;overflow:hidden}
+/* Se ocultan sin quitarlos, para que conserven su desplazamiento. */
+#cuerpo>.fuera{visibility:hidden}
 /* Chats */
-#lado{width:248px;flex:none;border-right:1px solid var(--linea);padding:12px 8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+#cuerpo>#lado{overflow:auto}
+#lado{padding:12px 8px;display:flex;flex-direction:column;gap:2px}
 .fila{display:flex;align-items:center;border-radius:8px;color:var(--medio)}
 .fila:hover,.fila.activa{background:var(--activo);color:var(--texto)}
 .fila>button:first-child{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left;padding:7px 10px;background:none}
@@ -54,7 +58,7 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 #lado p{padding:7px 10px}
 
 /* Chat */
-main{flex:1;min-width:320px;display:flex;flex-direction:column;min-height:0}
+main{display:flex;flex-direction:column;container-type:inline-size}
 main.vacio{justify-content:center;padding-bottom:9vh}
 main.vacio #hilo{display:none}
 #saludo{text-align:center;font-size:27px;font-weight:400;letter-spacing:-.01em;padding:0 20px 24px;text-wrap:balance}
@@ -90,10 +94,31 @@ code{font:12.5px var(--codigo);background:var(--activo);border-radius:4px;paddin
 #entrega .suma,.suma{color:var(--c-verde)}.resta{color:var(--c-coral)}
 #error{background:color-mix(in srgb,var(--c-coral) 18%,#000);border-radius:10px;padding:9px 14px;margin-bottom:10px}
 
-/* Panel dividido */
-#divisor{width:9px;margin:0 -4px;cursor:col-resize;z-index:1;flex:none;touch-action:none}
-#divisor:hover,#divisor:focus-visible{background:linear-gradient(90deg,transparent 4px,var(--c-azul) 4px 6px,transparent 6px);outline:0}
-#panel{width:var(--ancho,40%);min-width:280px;max-width:70%;flex:0 1 auto;border-left:1px solid var(--linea);display:flex;flex-direction:column;min-height:0}
+/* Mosaicos */
+#p-agentes,#p-archivos,#p-cambios{display:flex;flex-direction:column}
+.cabeza{position:absolute;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+.asa{position:absolute;z-index:2;touch-action:none;--d:90deg;background:linear-gradient(var(--d),transparent 4px,var(--linea) 4px 5px,transparent 5px)}
+.asa.fila{cursor:col-resize}
+.asa.col{cursor:row-resize;--d:180deg}
+.asa:hover,.asa:focus-visible,.asa:active{background:linear-gradient(var(--d),transparent 3px,var(--c-azul) 3px 5px,transparent 5px);outline:0}
+#menu.distribucion{width:min(430px,calc(100vw - 24px));padding:16px;display:none;gap:10px;max-height:min(620px,86vh)}
+#menu.distribucion:popover-open{display:grid}
+#menu.distribucion strong{font-weight:500}
+#menu.distribucion .opciones{margin:0 0 4px}
+#menu.distribucion .nota{padding:0 0 6px}
+.modelos-dist{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px -8px}
+.modelos-dist button{display:grid;gap:6px;padding:8px;font-size:13px;color:var(--medio)}
+.modelos-dist [aria-pressed=true]{color:var(--texto);box-shadow:inset 0 0 0 1px var(--texto)}
+.mini-dist{position:relative;width:104px;height:66px;margin:auto}
+.mini-dist:not(.ancha){width:58px;height:84px}
+.mini-dist i{position:absolute;border:1.5px solid var(--alza);background:#3a3a3a;border-radius:5px}
+.mini-dist .chat{background:var(--medio)}
+#acomodo{position:absolute;inset:0;z-index:1;background:#000b}
+.losa{position:absolute;display:flex;flex-wrap:wrap;gap:8px;align-items:center;align-content:center;justify-content:center;background:color-mix(in srgb,var(--alza) 88%,transparent);border-radius:12px;box-shadow:inset 0 0 0 1px #3a3a3a}
+.losa button{background:var(--activo);box-shadow:inset 0 0 0 1px #4a4a4a;padding:9px 16px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.losa .lleva{position:relative;z-index:3;cursor:grabbing;background:var(--texto);color:#000;pointer-events:none}
+.guia{position:absolute;background:color-mix(in srgb,var(--c-azul) 26%,transparent);box-shadow:inset 0 0 0 2px var(--c-azul);border-radius:12px;pointer-events:none}
+.ayuda{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:var(--alza);border:1px solid var(--linea);border-radius:14px;padding:8px 8px 8px 16px;box-shadow:0 12px 40px #000c;width:max-content;max-width:calc(100% - 24px)}
 .vistas{display:flex;gap:3px;padding:9px 12px;border-bottom:1px solid var(--linea);flex:none}
 .vistas button{color:var(--tenue)}
 .vistas [aria-selected=true]{background:var(--activo);color:var(--texto)}
@@ -132,7 +157,7 @@ dialog::backdrop{background:#000a}
 .campo textarea{min-height:120px;resize:vertical}
 .acciones{display:flex;gap:8px;margin-top:auto}
 #componer button,#componer label,#entrega button,#entrega>span{white-space:nowrap}
-@media(max-width:1000px){#lado{width:172px}main{min-width:310px}#hilo{padding-inline:16px}#pie{padding-inline:12px}#entrega{margin:0 8px;padding:6px 6px 6px 12px;gap:2px}#entrega button{padding-inline:7px}#entrega>.tenue{display:none}}
+@container(max-width:520px){#hilo{padding-inline:16px}#pie{padding-inline:12px}#entrega{margin:0 8px;padding:6px 6px 6px 12px;gap:2px}#entrega button{padding-inline:7px}#entrega>.tenue{display:none}}
 
 /* Menús */
 #menu{margin:0;inset:auto;position:fixed;background:var(--alza);color:inherit;border:1px solid var(--linea);border-radius:14px;padding:8px;box-shadow:0 12px 40px #000c;width:max-content;max-width:calc(100vw - 24px);max-height:min(440px,70vh);overflow:auto}
@@ -273,3 +298,5 @@ figcaption{font-size:12.5px;color:var(--tenue);display:flex;align-items:center;g
 #nueva{display:flex;align-items:center;gap:7px;align-self:center;padding:4px 11px;color:var(--c-verde);white-space:nowrap;flex:none}
 .notas{display:grid;gap:8px;margin:14px 0 8px}
 .lugar.version{margin:8px 0 0}
+@media(max-width:560px){#nueva span{display:none}}
+body:has(#pantalla:not([hidden])) :is(#ver-lado,#distribuir,#ver-panel){visibility:hidden}

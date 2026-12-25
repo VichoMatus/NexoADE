@@ -14,6 +14,7 @@
   <span class="hueco"></span>
   <button id="nueva" hidden></button>
   <button class="icono" id="ajustes" title="Ajustes" aria-label="Ajustes"></button>
+  <button class="icono" id="distribuir" title="Distribución de los paneles" aria-label="Distribución de los paneles" aria-haspopup="true"></button>
   <button class="icono" id="ver-panel" title="Mostrar u ocultar agentes (Ctrl+J)" aria-label="Mostrar u ocultar agentes"></button>
 </header>
 <section id="pantalla" hidden></section>
@@ -33,11 +34,14 @@
       <p id="contexto"></p>
     </div>
   </main>
-  <div id="divisor" role="separator" aria-orientation="vertical" aria-label="Ancho del panel" tabindex="0"></div>
-  <aside id="panel" aria-label="Agentes"></aside>
+  <section id="p-agentes" aria-label="Agentes"></section>
+  <section id="p-archivos" aria-label="Archivos"></section>
+  <section id="p-cambios" aria-label="Cambios"></section>
 </div>
 <div id="menu" popover></div>
 <dialog id="dialogo" aria-label="Equipo"></dialog>
+<script src="base.js"></script>
+<script src="mosaico.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

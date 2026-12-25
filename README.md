@@ -23,7 +23,8 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Modo aprender:** un Tutor explica cada trabajo con un resumen, un diagrama, código comentado y una pregunta.
 - **Crear desde una idea:** el Director te entrevista y propone un plan antes de programar.
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
-- **Panel lateral:** actividad de cada agente, archivos y cambios en vivo. También puedes cambiar de rama y abrir una terminal.
+- **Mosaicos:** acomoda a tu gusto el chat, los agentes, los archivos y los cambios en vivo. La distribución cambia sola entre ventana horizontal, vertical y chica.
+- **Git y terminal:** cambia de rama o abre una terminal en la carpeta del proyecto.
 
 ## Instalar
 
@@ -57,7 +58,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 
 ## Estructura
 
-- `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias.
+- `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
 - `app/src/nucleo.rs`: flujo del equipo, Git, Tutor, entrevista y relevo.
 - `app/src/motor.rs`: Claude Code, Codex y Gemini, con sus permisos.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.

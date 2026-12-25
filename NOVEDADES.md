@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.3.0
+
+- **Paneles a tu gusto:** mueve, junta, agranda u oculta el chat, el historial, los agentes, los archivos y los cambios. Está en el botón de distribución, arriba a la derecha.
+- **Se adapta a tu pantalla:** hay una distribución para ventana horizontal, otra para vertical y otra para ventanas chicas. Cambia sola y recuerda cada una.
+- **Ventanas más chicas:** ahora puedes achicar NexoADE hasta el tamaño de una columna.
+
 ## 0.2.1
 
 - **Logo nuevo:** cuatro piezas unidas en un solo nudo, como los agentes que trabajan juntos.
