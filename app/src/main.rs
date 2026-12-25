@@ -173,6 +173,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let datos = app.path().app_data_dir()?;
+            if let Ok(d) = app.path().data_dir() { version::renovar_icono(&d); }
             std::fs::create_dir_all(datos.join("misiones"))?;
             abierto::iniciar(&datos);
             let mut roles: Vec<Rol> = std::fs::read(datos.join("roles.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(nucleo::roles_iniciales);

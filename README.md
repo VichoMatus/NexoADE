@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/nexoade-blanco.svg">
+  <img src="logo/nexoade.svg" width="96" alt="Logo de NexoADE">
+</picture>
+
 # NexoADE
 
 App de escritorio donde un equipo de agentes de IA programa contigo. Tú conversas con un Director, y él reparte el trabajo.
@@ -58,6 +63,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/archivos.rs`: explorador de archivos y terminal.
 - `app/src/version.rs`: avisos e instalación de versiones nuevas.
+- `logo/`: la imagen original (`Nexo.webp`) y el logo en vector: negro, blanco e ícono. Tras cambiar `icono.svg`: `rsvg-convert -w 256 logo/icono.svg -o app/icons/icon.png`.
 - `maqueta/`: primera maqueta, con datos simulados.
 
 ## Datos y privacidad

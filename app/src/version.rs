@@ -14,6 +14,12 @@ pub struct Version { pub version: String, pub notas: String, #[serde(default, sk
 static RUTA: OnceLock<PathBuf> = OnceLock::new();
 pub fn iniciar() { if let Ok(p) = std::env::current_exe() { let _ = RUTA.set(p); } }
 
+/// Las actualizaciones solo reemplazan el programa, así que el ícono del menú se renueva al abrir. Si no está, no se crea.
+pub fn renovar_icono(datos: &Path) {
+    let (icono, nuevo) = (datos.join("icons/hicolor/256x256/apps/nexoade.png"), include_bytes!("../icons/icon.png"));
+    if std::fs::read(&icono).is_ok_and(|x| x != nuevo) { let _ = std::fs::write(icono, nuevo); }
+}
+
 fn sitio() -> String {
     // Solo las compilaciones de desarrollo aceptan otro origen, para probar sin publicar.
     if cfg!(debug_assertions) { if let Ok(u) = std::env::var("NEXOADE_SITIO") { return u; } }
@@ -104,6 +110,19 @@ mod pruebas {
         iniciar();
         println!("{:?}", buscar().unwrap());
         reabrir(&instalar().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn renueva_el_icono_solo_si_existe() {
+        let d = std::env::temp_dir().join(format!("nexoade-icono-{}", std::process::id()));
+        let i = d.join("icons/hicolor/256x256/apps/nexoade.png");
+        std::fs::create_dir_all(i.parent().unwrap()).unwrap();
+        renovar_icono(&d);
+        assert!(!i.exists());
+        std::fs::write(&i, "viejo").unwrap();
+        renovar_icono(&d);
+        assert_eq!(std::fs::read(&i).unwrap(), include_bytes!("../icons/icon.png"));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
