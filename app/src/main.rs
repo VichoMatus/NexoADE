@@ -94,6 +94,8 @@ fn ver_pr(proyecto: String, numero: u64) -> Result<github::Detalle, github::Fall
 #[tauri::command(async)]
 fn traer_pr(app: State<App>, proyecto: String, numero: u64) -> Result<(), github::Falla> { app.quieto(&proyecto)?; github::traer(Path::new(&proyecto), numero) }
 #[tauri::command(async)]
+fn responder_pr(proyecto: String, numero: u64, accion: String, cuerpo: String, cabeza: String) -> Result<(), github::Falla> { github::responder(Path::new(&proyecto), numero, &accion, &cuerpo, &cabeza) }
+#[tauri::command(async)]
 fn abrir_pr(proyecto: String, numero: u64) -> Result<(), String> { github::ver(Path::new(&proyecto), numero) }
 /// Publica en GitHub la rama guardada de un chat y abre su PR.
 #[tauri::command(async)]
@@ -332,7 +334,7 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

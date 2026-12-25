@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.10.0
+
+- **Aprueba PRs o pide cambios sin salir de NexoADE:** hazlo desde el panel «PRs» o bajo la respuesta del Director cuando el equipo revisa uno. Si el equipo encontró problemas, el mensaje ya viene escrito para que lo edites. Nada se envía hasta que tú lo confirmas.
+- **El equipo revisa los PRs:** si pides «revisa el PR 3», Seguridad y Revisor lo leen a la vez y dejan su opinión en el chat. Después, el Director te dice si conviene fusionarlo. Antes lo hacía él solo.
+
 ## 0.9.0
 
 - **Agente Consultor:** busca en internet cuando el Director necesita un dato actual, o cuando le pides averiguar algo. Trae un resumen con sus fuentes. Usa modelos de Claude o Codex, y puedes sacarlo en «Equipo».

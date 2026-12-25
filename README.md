@@ -21,6 +21,7 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Varios modelos:** cada agente puede usar Claude, Codex, Antigravity (Gemini, Claude y otros), opencode, GitHub Copilot o un modelo abierto (Ollama, LM Studio o un servidor compatible con la API de OpenAI).
 - **Relevo:** si un modelo se queda sin tokens, otro conectado sigue en la misma copia de trabajo.
 - **Consultor:** busca en internet lo que el Director necesita saber y trae las fuentes. Recibe solo la pregunta, sin acceso a tu proyecto. Funciona con Claude y Codex. Los demás roles no buscan en internet, salvo los que usan Antigravity, que trae su propio buscador.
+- **Revisión de PRs:** pide «revisa el PR 3» y Seguridad y Revisor lo leen a la vez. El Director junta lo que encontraron y te dice si conviene fusionarlo. Tú lo apruebas o pides cambios desde la app.
 - **Modo aprender:** un Tutor explica cada trabajo con un resumen, un diagrama, código comentado y una pregunta.
 - **Crear desde una idea:** el Director te entrevista y propone un plan antes de programar.
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
