@@ -3,6 +3,7 @@ mod abierto;
 mod archivos;
 mod motor;
 mod nucleo;
+mod skills;
 mod version;
 
 use nucleo::{Aviso, Corrida, Mision, Rol};
@@ -126,11 +127,22 @@ fn leer(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> 
 #[tauri::command(async)]
 fn terminal(app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> { archivos::terminal(&raiz(&app, id, proyecto)) }
 
+fn halladas(h: &AppHandle, proyecto: &str, elegidas: &BTreeMap<String, skills::Uso>) -> Vec<skills::Skill> {
+    h.path().home_dir().map(|casa| skills::buscar(&casa, Path::new(proyecto), elegidas)).unwrap_or_default()
+}
+/// Las skills instaladas y cómo se usan en ese proyecto.
+#[tauri::command(async)]
+fn skills_de(h: AppHandle, app: State<App>, proyecto: String) -> Vec<skills::Skill> {
+    let elegidas = app.ajustes.lock().unwrap().proyectos.get(&proyecto).map(|p| p.skills.clone()).unwrap_or_default();
+    halladas(&h, &proyecto, &elegidas)
+}
+
 #[tauri::command(async)]
 fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool) -> Result<String, String> {
     let roles = app.roles.lock().unwrap().clone();
     let ajustes = app.ajustes.lock().unwrap().clone();
-    let config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
+    let mut config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
+    config.halladas = halladas(&h, &proyecto, &config.skills);
     if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && !ajustes.proveedores.contains(&r.motor)) {
         return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
     }
@@ -190,7 +202,7 @@ fn main() {
             app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, skills_de, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

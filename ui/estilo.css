@@ -300,3 +300,17 @@ figcaption{font-size:12.5px;color:var(--tenue);display:flex;align-items:center;g
 .lugar.version{margin:8px 0 0}
 @media(max-width:560px){#nueva span{display:none}}
 body:has(#pantalla:not([hidden])) :is(#ver-lado,#distribuir,#ver-panel){visibility:hidden}
+
+/* Skills */
+.msj.yo{flex-wrap:wrap}
+.usadas{list-style:none;flex-basis:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px 14px;margin:6px 4px 0;padding:0;font-size:12.5px;color:var(--tenue)}
+.usadas li{display:flex;align-items:center;gap:5px}
+.usadas svg{width:12px;height:12px;flex:none}
+.skills h2{font-size:15px;font-weight:500;margin:26px 0 0}
+.skills .proveedores{margin-top:8px}
+.skills .proveedores li{align-items:flex-start}
+.skills select{flex:none;width:128px;color:var(--tenue)}
+.skills select:is([data-uso=auto],[data-uso=siempre]){color:var(--texto)}
+.skills strong,.skills .orden{overflow-wrap:anywhere}
+.describe{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.buscar{width:100%;margin-top:18px;background:#000;border:1px solid var(--linea);border-radius:8px;padding:8px 12px}

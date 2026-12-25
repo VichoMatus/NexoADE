@@ -24,6 +24,7 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Crear desde una idea:** el Director te entrevista y propone un plan antes de programar.
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
 - **Mosaicos:** acomoda a tu gusto el chat, los agentes, los archivos y los cambios en vivo. La distribución cambia sola entre ventana horizontal, vertical y chica.
+- **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Gemini y las del proyecto. Eliges cuáles se usan en cada proyecto y, antes de cada pedido, el Director escoge las que sirven. Funcionan con cualquier modelo.
 - **Git y terminal:** cambia de rama o abre una terminal en la carpeta del proyecto.
 
 ## Instalar
@@ -62,6 +63,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/nucleo.rs`: flujo del equipo, Git, Tutor, entrevista y relevo.
 - `app/src/motor.rs`: Claude Code, Codex y Gemini, con sus permisos.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
+- `app/src/skills.rs`: busca las skills instaladas y prepara su texto para los agentes.
 - `app/src/archivos.rs`: explorador de archivos y terminal.
 - `app/src/version.rs`: avisos e instalación de versiones nuevas.
 - `logo/`: la imagen original (`Nexo.webp`) y el logo en vector: negro, blanco e ícono. Tras cambiar `icono.svg`: `rsvg-convert -w 256 logo/icono.svg -o app/icons/icon.png`.

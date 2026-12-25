@@ -34,7 +34,7 @@ function pestanas(){$('pestanas').replaceChildren(...proyectos.map(p=>{const a=a
   h('button',{className:'cerrar','aria-label':'Cerrar '+nombreDe(p),onclick:()=>cerrar(p)},icono('x')))}))}
 function guardarBorrador(){borradores[clave()]=$('texto').value}
 function irA(p,id=abierto[p]){if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';hiloFirma='';if(!seVe('chat'))mostrar('chat');todo();
-  if(p)leerRepo();if(p&&!ajustes.proyectos[p])return formatoProyecto(p);$('texto').focus()}
+  if(p){leerRepo();leerSkills()}if(p&&!ajustes.proyectos[p])return formatoProyecto(p);$('texto').focus()}
 function cerrar(p){if(suyos(p).some(m=>m.estado==='viva'))return error(`Hay agentes trabajando en ${nombreDe(p)}. Detenlos antes de cerrar la pestaña.`);
   const i=proyectos.indexOf(p);proyectos=proyectos.filter(x=>x!==p);irA(p===proyecto?proyectos[Math.min(i,proyectos.length-1)]??null:proyecto)}
 const abrir=intentar(async()=>{const p=await invoke('elegir_proyecto');if(!p)return;if(!proyectos.includes(p))proyectos.push(p);irA(p)});
@@ -54,9 +54,9 @@ new ResizeObserver(()=>{if(pegado)$('hilo').scrollTop=$('hilo').scrollHeight}).o
 function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classList.toggle('vacio',!m);$('saludo').hidden=!!m;
   if(!m){$('saludo').replaceChildren(...(proyecto?['¿Qué construimos en ',h('strong',{},nombreDe(proyecto)),'?']:['Abre un proyecto para empezar']));return}
   const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
-  const f=[m.id,m.mensajes.length,m.estado,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
+  const f=[m.id,m.mensajes.length,m.estado,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
   const largo=s=>s?.leccion||s?.entrevista;
-  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},h('p',{},s.texto));
+  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},h('p',{},s.texto),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
     if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},formato(s.texto));
     return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':''),s.leccion?leccion(s.leccion,m.id+'/'+i):formato(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
     ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
@@ -140,9 +140,29 @@ function camposProyecto(c){const nivel=h('select',{onchange:e=>c.nivel=e.target.
   return[h('fieldset',{},h('legend',{},'Qué tipo de proyecto es'),...Object.entries(FORMATOS).map(([k,[t,d]])=>opcion('formato',k,c.formato,t,d,v=>c.formato=v))),
     h('fieldset',{},h('legend',{},'Cómo quieres trabajar'),opcion('modo','no',c.aprender?'si':'no','Automático','El equipo trabaja y te resume el resultado.',modo),opcion('modo','si',c.aprender?'si':'no','Aprender mientras avanza','Un Tutor explica cada trabajo con diagramas, código comentado y una pregunta. Gasta más tokens y tarda un poco más.',modo),caja),
     campo('p-notas','Indicaciones para los agentes (opcional)',h('textarea',{value:c.notas,maxLength:4000,placeholder:'Por ejemplo: usamos Python 3.12 y los commits van en español',oninput:e=>c.notas=e.target.value}))]}
-const base=()=>({formato:'propio',aprender:false,nivel:'inicial',notas:''});
+const base=()=>({formato:'propio',aprender:false,nivel:'inicial',notas:'',skills:{}});
 function formatoProyecto(p){const nuevo=!ajustes.proyectos[p],c={...base(),...ajustes.proyectos[p]};
   pantalla(h('h1',{},nombreDe(p)),h('p',{className:'tenue'},nuevo?'Cuéntale al equipo cómo es este proyecto. Puedes cambiarlo después.':'Se aplica desde el próximo mensaje.'),h('form',{onsubmit:intentar(async e=>{e.preventDefault();ajustes.proyectos[p]=c;await guardarAjustes();salir()})},...camposProyecto(c),h('div',{className:'acciones'},h('button',{className:'blanco'},nuevo?'Empezar':'Guardar'),nuevo?null:h('button',{type:'button',onclick:salir},'Cancelar'))))}
+
+/* Skills */
+const habilidades={};
+const RECOMENDADAS={ponytail:['DietrichGebert/ponytail','El cambio más pequeño que resuelve todo el pedido, sin código de más.'],'diagnosing-bugs':['mattpocock/skills','Un método para encontrar la causa de un error antes de tocar código.'],tdd:['mattpocock/skills','Pruebas que valen la pena, escritas antes que el código.'],'codebase-design':['mattpocock/skills','Módulos simples por fuera, fáciles de probar y de cambiar.'],'frontend-design':['anthropics/skills','Interfaces con intención, que no parezcan plantilla.']};
+const USOS={auto:'Cuando sirva',siempre:'Siempre',no:'Apagada'};
+let filtroSkills='';
+async function leerSkills(p=proyecto){if(!p)return;try{habilidades[p]=await invoke('skills_de',{proyecto:p});if(p===proyecto&&!$('cuerpo').hidden)contexto()}catch(e){console.error(e)}}
+async function verSkills(p){filtroSkills='';const cuerpo=h('div',{className:'skills'}),cuenta=h('span',{className:'tenue','aria-live':'polite'});
+  const contar=()=>{const v=habilidades[p]||[],n=u=>v.filter(s=>s.uso===u).length;cuenta.textContent=`Activas: ${n('auto')} a elección del Director y ${n('siempre')} siempre.`};
+  const fila=s=>{const uso=h('select',{'aria-label':'Uso de '+s.nombre,onchange:intentar(async e=>{const antes=s.uso,c=ajustes.proyectos[p]={...base(),...ajustes.proyectos[p]},previas=c.skills;c.skills={...previas,[s.nombre]:e.target.value};
+        try{await guardarAjustes();avisoError.hidden=true;s.uso=uso.value;uso.dataset.uso=s.uso;contar()}catch(x){c.skills=previas;uso.value=antes;throw x}})},...Object.entries(USOS).map(([k,t])=>h('option',{value:k},t)));uso.value=s.uso;uso.dataset.uso=s.uso;
+    return h('li',{},h('div',{},h('strong',{},s.nombre),h('span',{className:'tenue describe',title:s.descripcion},(!s.del_proyecto&&RECOMENDADAS[s.nombre]?.[1])||s.descripcion||'Sin descripción'),s.del_proyecto?null:h('span',{className:'nota'},s.origen)),uso)};
+  const falta=([n,[repo,d]])=>h('li',{},h('div',{},h('strong',{},n),h('span',{className:'tenue'},d),h('span',{className:'orden'},'No la tienes. Para instalarla: ',h('code',{},`npx skills add ${repo} --skill ${n} -g`))));
+  const grupo=(t,xs)=>xs.length?h('section',{},h('h2',{},t),h('ul',{className:'proveedores'},...xs)):null;
+  const pinta=()=>{const v=habilidades[p]||[],q=filtroSkills.trim().toLowerCase(),ve=s=>!q||(s.nombre+' '+s.descripcion+' '+s.origen).toLowerCase().includes(q),r=s=>!s.del_proyecto&&s.nombre in RECOMENDADAS,x=v.filter(ve);
+    const grupos=[grupo('De este proyecto',x.filter(s=>s.del_proyecto).map(fila)),grupo('Recomendadas',[...x.filter(r).map(fila),...Object.entries(RECOMENDADAS).filter(([n,[,d]])=>!v.some(s=>s.nombre===n)&&ve({nombre:n,descripcion:d,origen:''})).map(falta)]),grupo('Instaladas en tu equipo',x.filter(s=>!s.del_proyecto&&!r(s)).map(fila))].filter(Boolean);
+    cuerpo.replaceChildren(...(grupos.length?grupos:[h('p',{className:'tenue'},'Ninguna skill coincide con tu búsqueda.')]));contar()};
+  const vista=h('div',{},h('input',{type:'search',className:'buscar',placeholder:'Buscar skills','aria-label':'Buscar skills',oninput:e=>{filtroSkills=e.target.value;pinta()}}),cuerpo);
+  pantalla(h('h1',{},'Skills de '+nombreDe(p)),h('p',{className:'tenue'},'Son guías que le enseñan al equipo a hacer bien una tarea. En cada pedido, el Director revisa primero las activas y elige las que sirven. También puedes pedir una escribiendo ',h('code',{},'/nombre'),' en el mensaje.'),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:salir},'Listo'),cuenta),vista);
+  pinta();await leerSkills(p);if(vista.isConnected&&!vista.contains(document.activeElement))pinta()}
 let revisando=false;
 let elegidosAhora=null;
 const enAjustes=()=>!$('pantalla').hidden&&!!$('pantalla').querySelector('.proveedores');
@@ -187,8 +207,8 @@ function componer(){const m=chat(),viva=m?.estado==='viva';$('componer').hidden=
       h('button',{className:listo?'blanco':'borde',title:'Crea un commit en una rama aparte',onclick:intentar(()=>invoke('guardar',{id}))},listo?'Guardar en rama':'Guardar igual'))}
   contexto()}
 async function leerRepo(p=proyecto){if(!p)return;try{repos[p]=await invoke('repo',{proyecto:p});if(p===proyecto)contexto()}catch(e){console.error(e)}}
-addEventListener('focus',()=>leerRepo());
-function contexto(){const r=repos[proyecto];$('contexto').replaceChildren(...(proyecto?[h('span',{title:proyecto},icono('carpeta'),nombreDe(proyecto)),r===undefined?null:!r?h('span',{},icono('rama'),'Sin Git: solo conversación'):h('button',{type:'button',title:'Cambiar de rama','aria-haspopup':'true',onclick:e=>menuRamas(e.currentTarget)},icono('rama'),h('span',{},r.actual||'Sin rama')),r?.sin_commit?h('span',{title:'Archivos modificados en tu carpeta que aún no tienen commit'},`${r.sin_commit} sin commit`):null,r?.delante?h('span',{title:'Commits que aún no subes'},`↑ ${r.delante}`):null,r?.detras?h('span',{title:'Commits remotos que aún no traes'},`↓ ${r.detras}`):null,h('button',{type:'button',title:'Abrir una terminal en la carpeta del proyecto','aria-label':'Abrir una terminal en la carpeta del proyecto',onclick:()=>abrirTerminal(false)},icono('terminal'),h('span',{},'Terminal')),h('span',{className:'hueco'}),h('button',{type:'button',title:'Cambiar el tipo de proyecto y el modo',onclick:()=>formatoProyecto(proyecto)},h('span',{},(c=>FORMATOS[c.formato][0]+(c.aprender?', aprendiendo':', automático'))(ajustes.proyectos[proyecto]||base())))].filter(Boolean):[h('div',{className:'inicio'},h('button',{className:'blanco',onclick:abrir},'Abrir una carpeta'),h('button',{className:'borde',onclick:nuevaIdea},'Crear desde una idea'))]))}
+addEventListener('focus',()=>{leerRepo();leerSkills()});
+function contexto(){const r=repos[proyecto];$('contexto').replaceChildren(...(proyecto?[h('span',{title:proyecto},icono('carpeta'),nombreDe(proyecto)),r===undefined?null:!r?h('span',{},icono('rama'),'Sin Git: solo conversación'):h('button',{type:'button',title:'Cambiar de rama','aria-haspopup':'true',onclick:e=>menuRamas(e.currentTarget)},icono('rama'),h('span',{},r.actual||'Sin rama')),r?.sin_commit?h('span',{title:'Archivos modificados en tu carpeta que aún no tienen commit'},`${r.sin_commit} sin commit`):null,r?.delante?h('span',{title:'Commits que aún no subes'},`↑ ${r.delante}`):null,r?.detras?h('span',{title:'Commits remotos que aún no traes'},`↓ ${r.detras}`):null,h('button',{type:'button',title:'Abrir una terminal en la carpeta del proyecto','aria-label':'Abrir una terminal en la carpeta del proyecto',onclick:()=>abrirTerminal(false)},icono('terminal'),h('span',{},'Terminal')),h('span',{className:'hueco'}),h('button',{type:'button',title:'Skills que el equipo puede usar en este proyecto',onclick:()=>verSkills(proyecto)},icono('skill'),h('span',{},(n=>n?`${n} ${n===1?'skill':'skills'}`:'Skills')((habilidades[proyecto]||[]).filter(s=>s.uso!=='no').length))),h('button',{type:'button',title:'Cambiar el tipo de proyecto y el modo',onclick:()=>formatoProyecto(proyecto)},h('span',{},(c=>FORMATOS[c.formato][0]+(c.aprender?', aprendiendo':', automático'))(ajustes.proyectos[proyecto]||base())))].filter(Boolean):[h('div',{className:'inicio'},h('button',{className:'blanco',onclick:abrir},'Abrir una carpeta'),h('button',{className:'borde',onclick:nuevaIdea},'Crear desde una idea'))]))}
 
 /* Panel dividido */
 // Se vuelve a leer con cada acción del equipo, de a una lectura por vez, para ver los cambios mientras ocurren.
