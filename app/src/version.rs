@@ -21,7 +21,7 @@ fn sitio() -> String {
 }
 
 fn bajar(url: &str, a: &Path, limite: &str) -> Result<(), String> {
-    let protocolo = if cfg!(debug_assertions) { "=http,https" } else { "=https" };
+    let protocolo = if cfg!(any(test, debug_assertions)) { "=http,https" } else { "=https" };
     let ok = Command::new("curl").args(["-q", "-fsSL", "--proto", protocolo, "--proto-redir", protocolo, "--connect-timeout", "8", "-m", limite, "-o"]).arg(a).arg(url)
         .stdin(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     if ok { Ok(()) } else { Err("No se pudo consultar GitHub. Revisa tu conexión e inténtalo de nuevo.".into()) }
