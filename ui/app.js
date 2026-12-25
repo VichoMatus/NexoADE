@@ -226,8 +226,8 @@ function componer(){const m=chat(),viva=m?.estado==='viva';$('componer').hidden=
   $('texto').placeholder=(m?m.entrevista:ideas[proyecto])?'Responde o cuéntame más de tu idea':'Pregunta algo o pide un cambio';const on=enEquipo();$('equipo').replaceChildren(h('span',{className:'puntos'},...on.map(r=>h('span',{className:'punto',c:r.color}))),`Equipo de ${on.length}`);
   const e=$('entrega');e.hidden=!m||viva||!m.hay_cambios;if(!e.hidden){leerDiff(m);const d=diffs[m.id],id=m.id,q='tirar'+id,listo=m.estado==='espera'&&!m.observaciones;
     e.replaceChildren(h('span',{},m.observaciones?'Cambios con observaciones':listo?'Cambios listos':'Cambios sin terminar'),d?.texto!=null?h('span',{className:'tenue'},`${d.archivos} ${d.archivos===1?'archivo':'archivos'} `,h('span',{className:'suma'},'+'+d.mas),' ',h('span',{className:'resta'},'−'+d.menos)):null,h('span',{className:'hueco'}),
-      h('button',{onclick:()=>{mostrar('cambios')}},'Ver'),h('button',{className:'peligro',onclick:intentar(async()=>{if(confirmar!==q){confirmar=q;return componer()}confirmar=null;await invoke('descartar',{id})})},confirmar===q?'Sí, descartar':'Descartar'),
-      h('button',{className:listo?'blanco':'borde',title:'Crea un commit en una rama aparte',onclick:intentar(()=>invoke('guardar',{id}))},listo?'Guardar en rama':'Guardar igual'))}
+      h('button',{onclick:()=>{mostrar('cambios')}},'Ver'),h('button',{className:'peligro',onclick:intentar(async()=>{if(confirmar!==q){confirmar=q;return componer()}confirmar=null;await invoke('descartar',{id});sinGuardarEn(m.worktree).forEach(([cl])=>anotarEdicion(cl))})},confirmar===q?'Sí, descartar':'Descartar'),
+      h('button',{className:listo?'blanco':'borde',title:'Crea un commit en una rama aparte',onclick:intentar(()=>{const x=sinGuardarEn(m.worktree)[0];if(x)throw`Primero guarda o descarta lo que editaste en ${x[1].ruta}.`;return invoke('guardar',{id})})},listo?'Guardar en rama':'Guardar igual'))}
   contexto()}
 async function leerRepo(p=proyecto){if(!p)return;try{repos[p]=await invoke('repo',{proyecto:p});if(p===proyecto)contexto()}catch(e){console.error(e)}}
 addEventListener('focus',()=>{leerRepo();leerSkills()});
@@ -247,10 +247,10 @@ function porArchivo(t){const r=new Map;for(const b of t.split(/^(?=diff --git )/
 const lineasDiff=c=>h('div',{className:'codigo'},...c.slice(0,1500).map(l=>h('div',{className:l[0]==='+'?'mas':l[0]==='-'?'menos':l[0]==='@'?'tenue':''},l||' ')),c.length>1500?h('div',{className:'tenue'},`Hay ${c.length-1500} líneas más`):null);
 const TIPOS={nuevo:'Nuevo',borrado:'Borrado',cambiado:'Modificado'};
 function verDiff(m){leerDiff(m);const d=diffs[m.id];if(d.error)return h('p',{className:'nada'},d.error);if(d.texto==null)return h('p',{className:'nada'},'Leyendo cambios');if(!d.texto.trim())return h('p',{className:'nada'},m.estado==='viva'?'El equipo aún no cambia archivos. Aparecerán aquí a medida que los edite.':'No hay cambios sin guardar en este chat.');
-  return h('div',{id:'diff'},...[...d.por].map(([ruta,a])=>h('div',{},h('h3',{},h('button',{title:a.tipo==='borrado'?TIPOS.borrado:'Ver el archivo',disabled:a.tipo==='borrado',onclick:()=>mostrarArchivo(ruta)},ruta),h('span',{className:'tenue'},TIPOS[a.tipo]+' ',h('span',{className:'suma'},'+'+a.mas),' ',h('span',{className:'resta'},'−'+a.menos))),lineasDiff(a.lineas))))}
+  return h('div',{id:'diff'},...[...d.por].map(([ruta,a])=>h('div',{},h('h3',{},h('button',{title:a.tipo==='borrado'?TIPOS.borrado:'Ver el archivo',disabled:a.tipo==='borrado',onclick:()=>mostrarArchivo(ruta)},iconoArchivo(ruta),ruta),h('span',{className:'tenue'},TIPOS[a.tipo]+' ',h('span',{className:'suma'},'+'+a.mas),' ',h('span',{className:'resta'},'−'+a.menos))),lineasDiff(a.lineas))))}
 
 /* Archivos */
-const E={k:null,abiertas:new Set,hijos:new Map,sel:null,texto:null,error:null,modo:'contenido'},expl=h('div',{id:'explorador'});
+const E={k:null,abiertas:new Set,hijos:new Map,sel:null,ed:null,error:null,modo:'contenido'},expl=h('div',{id:'explorador'});
 const donde=()=>({id:chat()?.id??null,proyecto});
 const cambiosDe=()=>diffs[chat()?.id]?.por||new Map;
 async function abrirCarpeta(ruta){const k=E.k;try{const v=await invoke('carpeta',{...donde(),ruta});if(k===E.k)E.hijos.set(ruta,v)}catch(e){if(k===E.k){E.hijos.delete(ruta);E.abiertas.delete(ruta);if(!ruta)E.error=String(e)}}}
@@ -258,34 +258,65 @@ const enVisor=()=>E.sel&&visual(E.sel)&&E.modo!=='texto';
 function soltarDoc(){E.doc?.soltar();E.doc=null}
 async function leerArchivo(){const k=E.k,ruta=E.sel;if(!ruta)return soltarDoc();
   if(enVisor()){const vale=()=>k===E.k&&ruta===E.sel&&enVisor();let marca;try{const d=donde();marca=k+'|'+ruta+'|'+await invoke('huella',{...d,ruta});if(!vale()||E.doc?.marca===marca)return;const doc=await verDocumento(ruta,await invoke('leer_bytes',{...d,ruta}));if(!vale()||E.doc?.marca===marca)return doc.soltar();soltarDoc();E.doc={...doc,ruta,marca};E.error=null}catch(e){if(vale()){soltarDoc();E.error=String(e?.message||e)}}return}
-  soltarDoc();let texto=null,error=null;try{texto=tambienTexto(ruta)?decodificar(new Uint8Array(await invoke('leer_bytes',{...donde(),ruta}))).slice(0,1e6):await invoke('leer',{...donde(),ruta})}catch(e){error=String(e)}if(k===E.k&&ruta===E.sel&&!enVisor())Object.assign(E,{texto,error})}
+  soltarDoc();const cl=k+'|'+ruta,d=donde(),vale=()=>k===E.k&&ruta===E.sel&&!enVisor();
+  try{const ed=E.ed?.clave===cl?E.ed:null;if(ed){if(ed.guardando)return;const hu=await invoke('huella',{...d,ruta});if(!vale()||E.ed!==ed||ed.guardando)return;if(hu===(ediciones.get(cl)||ed).huella){E.error=null;return}}
+    let t;try{t=await invoke('abrir_texto',{...d,ruta});if(!t.utf8&&tambienTexto(ruta))t.texto=decodificar(new Uint8Array(await invoke('leer_bytes',{...d,ruta})))}catch(e){if(!tambienTexto(ruta))throw e;t={texto:decodificar(new Uint8Array(await invoke('leer_bytes',{...d,ruta}))).slice(0,1e6),huella:'',fijo:'Es muy grande para editarlo aquí.'}}
+    if(!vale()||E.ed?.guardando)return;abrirEditor(cl,ruta,d,t);E.error=null}
+  catch(e){if(!vale())return;const ed=E.ed;if(ed?.clave===cl&&ediciones.has(cl))ed.avisar(String(e?.message||e));else E.error=String(e?.message||e)}}
+// Lo que se edita y aún no se guarda se conserva al cambiar de archivo, de chat o de proyecto.
+const ediciones=new Map;
+function anotarEdicion(cl,x){x?ediciones.set(cl,x):ediciones.delete(cl);invoke('editados',{n:ediciones.size});expl.querySelectorAll('[data-ruta]').forEach(b=>b.classList.toggle('sucio',ediciones.has(E.k+'|'+b.dataset.ruta)))}
+function abrirEditor(cl,ruta,d,t){const ls=t.texto.split('\n');if(ls.length>MAX_LINEAS){t.texto=ls.slice(0,MAX_LINEAS).join('\n');t.fijo=`Es muy largo para editarlo aquí. Se ven las primeras ${MAX_LINEAS} líneas de ${ls.length}.`}
+  let ed=E.ed?.clave===cl?E.ed:null,x=ediciones.get(cl);
+  if(!ed){const acciones=h('div',{className:'acciones-editor',hidden:true},h('button',{type:'button',onclick:()=>descartarEdicion(cl)},'Descartar'),h('button',{type:'button',className:'blanco',title:'Guardar (Ctrl+S)',onclick:intentar(()=>guardarEdicion(cl))},'Guardar'));
+    const copia=k=>k.slice(k.indexOf('|')+1)||null;
+    ed=E.ed=Object.assign(crearEditor(ruta,t.texto,{cambio(s){acciones.hidden=!s;const y=ediciones.get(cl);if(!s)return anotarEdicion(cl);if(y)y.texto=ed.texto;else anotarEdicion(cl,{ruta,d,copia:copia(E.k),texto:ed.texto,original:ed.base,huella:ed.huella})}}),{clave:cl,acciones});
+    ed.base=t.texto;ed.huella=t.huella;ed.motivo=t.fijo;if(x){ed.cargar(x.texto,x.original);acciones.hidden=false}else return}
+  ed.motivo=t.fijo;
+  if(x&&t.huella!==x.huella){if(t.texto===x.original){x.huella=ed.huella=t.huella;return}return choque(cl,t)}
+  if(!x){ed.base=t.texto;ed.huella=t.huella;ed.avisar('');ed.cargar(t.texto)}}
+function choque(cl,t){const ed=E.ed;if(ed?.clave!==cl)return;ed.avisar('Este archivo cambió mientras lo editabas.',['Guardar mi versión',intentar(()=>guardarEdicion(cl,true))],['Usar la nueva',()=>{anotarEdicion(cl);ed.acciones.hidden=true;ed.base=t.texto;ed.huella=t.huella;ed.avisar('');ed.cargar(t.texto)}])}
+async function guardarEdicion(cl,forzar=false){const x=ediciones.get(cl),ed=E.ed?.clave===cl?E.ed:null;if(!x||x.guardando)return;x.guardando=true;if(ed)ed.guardando=true;const texto=x.texto;
+  try{const huella=await invoke('guardar_texto',{...x.d,copia:x.copia,ruta:x.ruta,texto,huella:forzar?null:x.huella});Object.assign(x,{huella,original:texto});const y=E.ed?.clave===cl?E.ed:null;if(y){y.base=texto;y.huella=huella;y.avisar('');y.guardado(texto)}if(x.texto===texto)anotarEdicion(cl)}
+  catch(e){if(ed&&String(e).startsWith('El archivo cambió')){const t=await invoke('abrir_texto',{...x.d,ruta:x.ruta});return choque(cl,t)}throw e}
+  finally{x.guardando=false;if(ed)ed.guardando=false}
+  leerRepo(x.d.proyecto);const m=chat();if(x.copia&&m?.worktree===x.copia){delete diffs[m.id];leerDiff(m)}}
+function descartarEdicion(cl){const x=ediciones.get(cl),ed=E.ed;anotarEdicion(cl);if(ed?.clave!==cl||!x)return;ed.avisar('');ed.cargar(x.original);ed.acciones.hidden=true;ed.area.focus();leerArchivo()}
+// La copia del equipo solo se edita cuando nadie más está trabajando en ella.
+function permisoEditor(){const m=chat();E.ed?.fijar(E.ed.motivo||(m?.worktree&&m.estado==='viva'?'El equipo está trabajando en esta copia.':''))}
+const sinGuardarEn=copia=>[...ediciones].filter(([,x])=>x.copia===copia);
+listen('cerrar',()=>{const xs=[...ediciones],d=$('salida'),cerrar=()=>d.close();if(d.open||!xs.length)return xs.length?null:invoke('salir');const falla=h('p',{className:'peligro',role:'alert',hidden:true});
+  d.replaceChildren(h('h2',{id:'salida-titulo'},xs.length===1?'Hay un archivo sin guardar':`Hay ${xs.length} archivos sin guardar`),h('ul',{},...xs.map(([,x])=>h('li',{},iconoArchivo(x.ruta),h('span',{title:x.ruta},x.ruta),h('span',{className:'tenue'},nombreDe(x.d.proyecto))))),falla,
+    h('div',{className:'acciones'},h('button',{className:'blanco',onclick:async()=>{for(const[cl]of xs)try{await guardarEdicion(cl)}catch(e){falla.textContent=String(e);falla.hidden=false;return}if(!ediciones.size)invoke('salir');else{falla.textContent='Un archivo cambió mientras lo editabas. Cancela y ábrelo para elegir qué versión guardar.';falla.hidden=false}}},'Guardar y salir'),h('button',{className:'peligro',onclick:()=>invoke('salir')},'Salir sin guardar'),h('span',{className:'hueco'}),h('button',{onclick:cerrar},'Cancelar')));d.showModal()});
 async function recargarArchivos(){await Promise.all(['',...E.abiertas].map(abrirCarpeta).concat(leerArchivo()));if(seVe('archivos'))pintarArchivos()}
-async function mostrarArchivo(ruta,modo='contenido'){prepararArchivos();const p=ruta.split('/').slice(0,-1);p.forEach((_,i)=>E.abiertas.add(p.slice(0,i+1).join('/')));Object.assign(E,{sel:ruta,texto:null,error:null,modo});mostrar('archivos');await recargarArchivos();expl.querySelector('.fila-arbol[aria-current=true]')?.scrollIntoView({block:'nearest'})}
+async function mostrarArchivo(ruta,modo='contenido'){prepararArchivos();const p=ruta.split('/').slice(0,-1);p.forEach((_,i)=>E.abiertas.add(p.slice(0,i+1).join('/')));Object.assign(E,{sel:ruta,error:null,modo});mostrar('archivos');await recargarArchivos();expl.querySelector('.fila-arbol[aria-current=true]')?.scrollIntoView({block:'nearest'})}
 // Al pasar de tu carpeta a la copia del equipo se conservan las carpetas abiertas y el archivo elegido.
-function prepararArchivos(){const m=chat(),k=proyecto+'|'+(m?.worktree||'');if(E.k===k)return false;if(!E.k?.startsWith(proyecto+'|')){E.abiertas.clear();E.sel=E.texto=null}E.k=k;E.error=null;E.hijos.clear();return true}
+function prepararArchivos(){const m=chat(),k=proyecto+'|'+(m?.worktree||'');if(E.k===k)return false;if(!E.k?.startsWith(proyecto+'|')){E.abiertas.clear();E.sel=null}E.k=k;E.error=null;E.hijos.clear();return true}
 // En la capa superior ocupa toda la ventana sin mover el documento, así un PDF no se recarga.
 function ampliar(v){if(v.matches('[popover]'))return v.hidePopover();v.popover='auto';v.ontoggle=e=>{if(e.newState==='closed'&&v.isConnected)v.removeAttribute('popover')};v.showPopover()}
+const migas=r=>{const p=r.split('/'),n=p.pop();return[p.length?h('span',{className:'tenue'},p.join('/')+'/'):null,n].filter(Boolean)};
 function pintarArchivos(){const amplio=!!expl.querySelector('.visor[popover]');const m=chat(),cs=cambiosDe(),ar=expl.querySelector('.arbol')?.scrollTop||0,vi=expl.querySelector('.visor .codigo'),pos=[vi?.scrollTop||0,vi?.scrollLeft||0],mismo=expl.dataset.sel===E.sel+E.modo,tocadas=new Set([...cs.keys()].flatMap(r=>r.split('/').slice(0,-1).map((_,i,p)=>p.slice(0,i+1).join('/'))));
   const foco=document.activeElement?.dataset?.ruta;
   const rama=(ruta,n)=>(E.hijos.get(ruta)||[]).flatMap(e=>{const r=ruta?ruta+'/'+e.nombre:e.nombre,ab=E.abiertas.has(r),c=cs.get(r);
-    return[h('button',{className:'fila-arbol'+(c?' '+c.tipo:''),'data-ruta':r,title:c?`${r}: ${TIPOS[c.tipo].toLowerCase()}`:r,style:`padding-left:${10+n*15}px`,...(e.carpeta?{'aria-expanded':ab}:{'aria-current':r===E.sel}),onclick:async()=>{if(!e.carpeta){Object.assign(E,{sel:r,texto:null,error:null,modo:'contenido'});await leerArchivo()}else if(ab)E.abiertas.delete(r);else{E.abiertas.add(r);await abrirCarpeta(r)}pintarArchivos()}},icono(e.carpeta?(ab?'abajo':'lateral'):'archivo'),h('span',{},e.nombre),c||e.carpeta&&tocadas.has(r)?h('span',{className:'punto',c:c?.tipo==='nuevo'?'verde':'ambar'}):null),...(e.carpeta&&ab?rama(r,n+1):[])]});
-  const c=cs.get(E.sel),ver=c&&(E.modo==='cambios'||c.tipo==='borrado'),ls=E.texto?.replace(/\n$/,'').split('\n');
-  const doc=!ver&&enVisor()&&E.doc?.ruta===E.sel?E.doc.el:null,fijo=doc&&mismo&&expl.dataset.cambio===String(c?.tipo)&&expl.contains(doc);
-  const visor=fijo?null:E.sel?h('section',{className:'visor','aria-label':'Contenido de '+E.sel},h('header',{},h('strong',{title:E.sel},E.sel),c?h('div',{className:'vistas mini'},...[['contenido','Contenido'],['cambios','Cambios']].map(([k,t])=>h('button',{'aria-pressed':(ver?'cambios':'contenido')===k,onclick:async()=>{E.modo=k;await leerArchivo();pintarArchivos()}},t))):null,
-      !ver&&tambienTexto(E.sel)?h('button',{className:'como',onclick:async()=>{Object.assign(E,{modo:E.modo==='texto'?'contenido':'texto',texto:null,error:null});await leerArchivo();pintarArchivos()}},E.modo==='texto'?'Ver archivo':'Ver texto'):null,
+    return[h('button',{className:'fila-arbol'+(c?' '+c.tipo:'')+(ediciones.has(E.k+'|'+r)?' sucio':''),'data-ruta':r,title:c?`${r}: ${TIPOS[c.tipo].toLowerCase()}`:r,style:`--n:${n}`,...(e.carpeta?{'aria-expanded':ab}:{'aria-current':r===E.sel}),onclick:async()=>{if(!e.carpeta){Object.assign(E,{sel:r,error:null,modo:'contenido'});await leerArchivo()}else if(ab)E.abiertas.delete(r);else{E.abiertas.add(r);await abrirCarpeta(r)}pintarArchivos()}},e.carpeta?icono(ab?'abajo':'lateral'):h('span',{className:'sin-flecha'}),e.carpeta?iconoCarpeta(e.nombre,ab):iconoArchivo(e.nombre),h('span',{className:'nombre'},e.nombre),c||e.carpeta&&tocadas.has(r)?h('span',{className:'punto',c:c?.tipo==='nuevo'?'verde':'ambar'}):null),...(e.carpeta&&ab?rama(r,n+1):[])]});
+  const c=cs.get(E.sel),ver=c&&(E.modo==='cambios'||c.tipo==='borrado'),ed=!ver&&!enVisor()&&!E.error&&E.ed?.clave===E.k+'|'+E.sel?E.ed:null;if(ed){ed.lineasNuevas(c?.nuevas);permisoEditor()}
+  const doc=ed?ed.el:!ver&&enVisor()&&E.doc?.ruta===E.sel?E.doc.el:null,fijo=doc&&mismo&&expl.dataset.cambio===String(c?.tipo)&&expl.contains(doc);
+  const visor=fijo?null:E.sel?h('section',{className:'visor','aria-label':'Contenido de '+E.sel},h('header',{},iconoArchivo(E.sel),h('strong',{title:E.sel},...migas(E.sel)),ed?.acciones,c?h('div',{className:'vistas mini'},...[['contenido','Contenido'],['cambios','Cambios']].map(([k,t])=>h('button',{'aria-pressed':(ver?'cambios':'contenido')===k,onclick:async()=>{E.modo=k;await leerArchivo();pintarArchivos()}},t))):null,
+      !ver&&tambienTexto(E.sel)?h('button',{className:'como',onclick:async()=>{Object.assign(E,{modo:E.modo==='texto'?'contenido':'texto',error:null});await leerArchivo();pintarArchivos()}},E.modo==='texto'?'Ver archivo':'Ver texto'):null,
       documentoExterno(E.sel)&&c?.tipo!=='borrado'?h('button',{className:'icono',title:'Abrir con otro programa','aria-label':'Abrir con otro programa',onclick:intentar(()=>invoke('abrir_fuera',{...donde(),ruta:E.sel}))},icono('afuera')):null,h('button',{className:'icono',title:'Ampliar o volver al panel (Esc)','aria-label':'Ampliar archivo',onclick:e=>ampliar(e.currentTarget.closest('.visor'))},icono('ampliar')),h('button',{className:'cerrar','aria-label':'Cerrar archivo',onclick:()=>{E.sel=null;soltarDoc();pintarArchivos()}},icono('x'))),
-    ver?lineasDiff(c.lineas):E.error?h('p',{className:'nada'},E.error):doc?doc:ls&&!enVisor()?h('div',{className:'codigo numerado'},...ls.slice(0,6000).map((l,i)=>h('div',{className:c?.nuevas.has(i+1)?'mas':''},l||' ')),ls.length>6000?h('div',{className:'tenue'},`Hay ${ls.length-6000} líneas más`):null):h('p',{className:'nada'},'Leyendo')):null;
+    ver?lineasDiff(c.lineas):E.error?h('p',{className:'nada'},E.error):doc?doc:h('p',{className:'nada'},'Leyendo')):null;
   expl.dataset.sel=E.sel+E.modo;expl.dataset.cambio=String(c?.tipo);
   const partes=[h('div',{className:'lugar-arbol'},h('span',{title:m?.worktree||proyecto},m?.worktree?'Copia del equipo, con cambios sin guardar':'Tu carpeta'),h('button',{title:'Abrir una terminal en esta carpeta',onclick:()=>abrirTerminal(true)},icono('terminal'),'Terminal')),h('nav',{className:'arbol','aria-label':'Archivos'},...(E.hijos.has('')?rama('',0):[h('p',{className:'nada'},E.error||'Leyendo')]))];
+  const antes=ed&&{x:ed.marco.scrollLeft,y:ed.marco.scrollTop,foco:document.activeElement===ed.area};
   // Mover un PDF de lugar lo recarga: si es el mismo documento, solo se renueva lo demás.
-  if(fijo){expl.querySelector('.lugar-arbol').replaceWith(partes[0]);expl.querySelector('.arbol').replaceWith(partes[1])}else {expl.replaceChildren(partes[0],h('div',{className:'reparto'+(E.sel?' con-visor':'')},partes[1],visor));if(amplio&&visor)ampliar(visor)}
+  if(fijo){expl.querySelector('.lugar-arbol').replaceWith(partes[0]);expl.querySelector('.arbol').replaceWith(partes[1])}else {expl.replaceChildren(partes[0],h('div',{className:'reparto'+(E.sel?' con-visor':'')},partes[1],visor));if(amplio&&visor)ampliar(visor);if(ed){if(antes.foco)ed.area.focus({preventScroll:true});ed.marco.scrollLeft=antes.x;ed.marco.scrollTop=antes.y}}
   expl.querySelector('.arbol').scrollTop=ar;const nv=expl.querySelector('.visor .codigo');if(nv&&mismo){nv.scrollTop=pos[0];nv.scrollLeft=pos[1]}
   if(foco)[...expl.querySelectorAll('[data-ruta]')].find(b=>b.dataset.ruta===foco)?.focus({preventScroll:true})}
 const abrirTerminal=intentar(copia=>invoke('terminal',{id:copia?chat()?.id??null:null,proyecto}));
 let explVisto=false;
 function panel(){const m=chat();cabezas();if(m?.worktree)leerDiff(m);panelArchivos();if(seVe('cambios')){const top=$('diff')?.scrollTop;$('p-cambios').replaceChildren(m?verDiff(m):h('p',{className:'nada'},'Aquí verás el código que cambie el equipo.'));if(top&&$('diff'))$('diff').scrollTop=top}if(seVe('agentes'))panelAgentes(m)}
 // El explorador se conserva entre avisos del equipo, para no perder el desplazamiento ni el foco.
-function panelArchivos(){if(!seVe('archivos')){explVisto=false;return}const otra=prepararArchivos();if(!explVisto){explVisto=true;if(!expl.isConnected)$('p-archivos').append(expl);pintarArchivos();recargarArchivos()}else if(otra)recargarArchivos()}
+function panelArchivos(){if(!seVe('archivos')){explVisto=false;return}const otra=prepararArchivos();permisoEditor();if(!explVisto){explVisto=true;if(!expl.isConnected)$('p-archivos').append(expl);pintarArchivos();recargarArchivos()}else if(otra)recargarArchivos()}
 // El mensaje completo ya está en el chat.
 function resumen(t){const l=t.split('\n').map(l=>l.replace(/^\s*(#{1,6}|[-*]|\d+[.)])\s+/,'').trim()).find(l=>l&&!/^(-{3,}|```.*)$/.test(l))||'';return l.length>140?l.slice(0,140).trimEnd()+'…':l}
 function panelAgentes(m){const p=$('p-agentes');
@@ -381,8 +412,8 @@ $('texto').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.prev
 $('texto').oninput=()=>{medirTexto();if(!$('fuera').hidden){$('fuera').hidden=true;avisado=''}};
 $('abrir').onclick=()=>menuAbrir($('abrir'));$('ajustes').onclick=()=>configuracion();$('ajustes').append(icono('ajustes'));$('ver-lado').onclick=()=>alternar('chats');$('ver-panel').onclick=alternarApoyo;
 $('abrir').append(icono('mas'));$('ver-lado').append(icono('lado'));$('ver-panel').append(icono('panel'));
-document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;
-  const f=k==='t'?abrir:k==='w'?()=>proyecto&&cerrar(proyecto):k==='n'?()=>proyecto&&irA(proyecto,null):k==='b'?()=>alternar('chats'):k==='j'?alternarApoyo:k==='e'?()=>alternar('archivos'):k==='tab'&&n?()=>irA(proyectos[(i+(e.shiftKey?n-1:1))%n]):/^[1-9]$/.test(k)&&proyectos[k-1]?()=>irA(proyectos[k-1]):null;
+document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').open||$('salida').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;
+  const f=k==='s'?intentar(()=>seVe('archivos')&&E.ed&&guardarEdicion(E.ed.clave)):k==='t'?abrir:k==='w'?()=>proyecto&&cerrar(proyecto):k==='n'?()=>proyecto&&irA(proyecto,null):k==='b'?()=>alternar('chats'):k==='j'?alternarApoyo:k==='e'?()=>alternar('archivos'):k==='tab'&&n?()=>irA(proyectos[(i+(e.shiftKey?n-1:1))%n]):/^[1-9]$/.test(k)&&proyectos[k-1]?()=>irA(proyectos[k-1]):null;
   if(f){e.preventDefault();f()}});
 
 intentar(async()=>{iniciarMosaicos();

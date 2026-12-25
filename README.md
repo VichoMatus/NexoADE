@@ -24,6 +24,7 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Crear desde una idea:** el Director te entrevista y propone un plan antes de programar.
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
 - **Mosaicos:** acomoda a tu gusto el chat, los agentes, los archivos y los cambios en vivo. La distribución cambia sola entre ventana horizontal, vertical y chica.
+- **Editor:** corrige un archivo sin salir de la app, con colores por lenguaje, números de línea y Ctrl+S. Si alguien más lo cambió mientras tanto, te pregunta antes de reemplazarlo.
 - **Visor de archivos:** abre PDF, imágenes, Excel, CSV, Word y PowerPoint dentro de la app, sin instalar nada más.
 - **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Antes de cada pedido, el Director escoge las que sirven. En cada proyecto puedes apagarlas o dejarlas siempre activas, de a una o todas juntas. Funcionan con cualquier modelo.
 - **Verificación:** si quieres, cada proyecto tiene un comando de pruebas que corre antes de mostrarte el cambio. Si falla, el trabajo vuelve a quien programa.
@@ -65,6 +66,8 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 ## Estructura
 
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
+- `ui/editor.js`: editor de texto y colores por lenguaje.
+- `ui/tipos.js`: íconos por tipo de archivo y de carpeta.
 - `ui/visor.js`: lee y dibuja documentos, planillas, presentaciones e imágenes.
 - `app/src/nucleo.rs`: flujo del equipo, Git, Tutor, entrevista y relevo.
 - `app/src/motor.rs`: Claude Code, Codex y Antigravity, con sus permisos.
@@ -73,7 +76,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/uso.rs`: cuenta los tokens y consulta los límites de cada cuenta.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/skills.rs`: busca las skills instaladas y prepara su texto para los agentes.
-- `app/src/archivos.rs`: explorador de archivos y terminal.
+- `app/src/archivos.rs`: explorador de archivos, guardado de lo que editas y terminal.
 - `app/src/version.rs`: avisos e instalación de versiones nuevas.
 - `logo/`: la imagen original (`Nexo.webp`) y el logo en vector: negro, blanco e ícono. Tras cambiar `icono.svg`: `rsvg-convert -w 256 logo/icono.svg -o app/icons/icon.png`.
 - `maqueta/`: primera maqueta, con datos simulados.

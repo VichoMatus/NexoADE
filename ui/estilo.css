@@ -264,21 +264,24 @@ figcaption{font-size:12.5px;color:var(--tenue);display:flex;align-items:center;g
 .reparto{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}
 .reparto.con-visor{grid-template-rows:minmax(110px,2fr) minmax(0,3fr)}
 .arbol{overflow:auto;padding:0 8px 12px}
-.fila-arbol{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding-block:3px;font-size:13.5px;color:var(--medio);border-radius:6px}
-.fila-arbol svg{width:13px;height:13px;color:var(--tenue);flex:none}
+.fila-arbol{display:flex;align-items:center;gap:7px;width:100%;text-align:left;padding:3px 8px 3px calc(6px + var(--n)*14px);font-size:13.5px;color:var(--medio);border-radius:6px;
+  /* Guías de cada nivel */
+  background-image:repeating-linear-gradient(90deg,transparent 0 12px,var(--linea) 12px 13px,transparent 13px 14px);background-size:calc(var(--n)*14px) 100%;background-repeat:no-repeat}
+.fila-arbol svg{width:11px;height:11px;color:var(--tenue);flex:none}
+.sin-flecha{width:11px;flex:none}
+.fila-arbol .tipo,.visor header .tipo,#diff h3 .tipo,#salida .tipo{width:16px;height:16px;flex:none}
+.fila-arbol.sucio .nombre::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--texto);margin-left:8px;vertical-align:1px}
 .fila-arbol span:not(.punto){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fila-arbol .punto{margin-left:auto;margin-right:4px}
-.fila-arbol[aria-current=true]{background:var(--activo);color:var(--texto)}
+.fila-arbol[aria-current=true]{background-color:var(--activo);color:var(--texto)}
 .fila-arbol.nuevo{color:var(--c-verde)}.fila-arbol.cambiado{color:var(--c-ambar)}
 .visor{border-top:1px solid var(--linea);display:flex;flex-direction:column;min-height:0;min-width:0}
 .visor header{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 16px;flex:none}
 .visor strong{font-weight:500;font-size:13.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left;unicode-bidi:plaintext}
 .visor .codigo{flex:1;min-height:0;margin:0;border-radius:0}
-.numerado{counter-reset:l}
-.numerado div:not(.tenue)::before{counter-increment:l;content:counter(l);display:inline-block;width:4ch;margin-right:14px;text-align:right;color:var(--tenue);user-select:none;-webkit-user-select:none}
 @container(min-width:620px){.reparto.con-visor{grid-template:minmax(0,1fr)/minmax(180px,1fr) minmax(0,2.4fr)}.visor{border-top:0;border-left:1px solid var(--linea)}}
 #diff h3{display:flex;align-items:baseline;gap:10px}
-#diff h3 button{padding:0;text-align:left;overflow-wrap:anywhere;font-weight:500}#diff h3 button:hover:enabled{background:none;text-decoration:underline}
+#diff h3 button{display:flex;gap:7px;align-items:center;padding:0;text-align:left;overflow-wrap:anywhere;font-weight:500}#diff h3 button:hover:enabled{background:none;text-decoration:underline}
 #diff h3 button:disabled{opacity:1}#diff h3 .tenue{font-weight:400;font-size:12.5px;white-space:nowrap}
 
 /* Otros servidores y relevo */
@@ -406,3 +409,25 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .uso th,.uso td{padding:8px 0 8px 12px;text-align:right;font-weight:400;border-bottom:1px solid var(--linea)}
 .uso th:first-child{text-align:left;padding-left:0;overflow-wrap:anywhere}.uso thead th{color:var(--tenue);font-size:13px}.uso tbody .tenue{display:block;font-size:12.5px}
 #pantalla .campo+.nota{margin-top:-8px}#pantalla fieldset>.borde{align-self:start;justify-self:start}
+
+/* Editor */
+.editor{flex:1;min-height:0;display:flex;flex-direction:column;background:#0c0c0c}
+.marco{flex:1;min-height:0;overflow:auto;--margen:calc(var(--ancho,2ch) + 34px);font:12.5px/20px var(--codigo);font-variant-ligatures:none;tab-size:4}
+.fondo-editor{position:relative;width:max-content;min-width:100%;min-height:100%;padding-bottom:40%}
+.renglones{counter-reset:l;padding-top:6px}
+.renglones div{white-space:pre;height:20px;padding-right:3ch;color:#d9dce1}
+.renglones div::before{counter-increment:l;content:counter(l);position:sticky;left:0;display:inline-block;width:var(--margen);padding:0 16px 0 0;box-sizing:border-box;text-align:right;color:#5c5f66;background:#0c0c0c}
+.renglones .mas::before{box-shadow:inset 3px 0 var(--c-verde)}
+.editor:not(.fijo) .renglones .aqui{background:#ffffff0b}.editor:not(.fijo) .renglones .aqui::before{color:var(--texto);background:#171717}
+.renglones i{font-style:normal}
+.renglones .com{color:#7d828b;font-style:italic}.renglones .cad{color:#8fd6a5}.renglones .num{color:#eab96a}.renglones .cla{color:#c3a2f7}.renglones .fun{color:#7fb3f8}.renglones .tip{color:#6fcfdd}.renglones .atr{color:#f0968c}
+.marco textarea{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;border-radius:0;padding:6px 0 0 var(--margen);background:none;color:transparent;caret-color:var(--texto);font:inherit;font-variant-ligatures:none;tab-size:inherit;white-space:pre;overflow:hidden;resize:none;outline:0}
+.marco textarea::selection{background:#4c82d466;color:transparent}
+.editor.fijo textarea{caret-color:transparent}
+.editor footer{display:flex;align-items:center;gap:16px;flex:none;padding:4px 14px;border-top:1px solid var(--linea);background:var(--alza);color:var(--tenue);font-size:12px;white-space:nowrap;overflow:hidden}
+.editor .motivo{color:var(--c-ambar);overflow:hidden;text-overflow:ellipsis}.editor .motivo:empty{display:none}
+.choque{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;background:color-mix(in srgb,var(--c-ambar) 14%,#000);font-size:13px;flex:none}.choque span{flex:1 1 200px}.choque button{padding:3px 10px}
+.acciones-editor{display:flex;gap:4px;flex:none}.acciones-editor button{padding:2px 10px;font-size:13px}
+#salida{width:min(460px,92vw);height:fit-content;padding:20px}
+#salida h2{font-size:17px}#salida ul{list-style:none;margin:14px 0 18px;padding:0;display:grid;gap:8px;max-height:40vh;overflow:auto}#salida li{display:flex;align-items:center;gap:9px;min-width:0}#salida li span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#salida .acciones{display:flex;gap:8px;margin:0}#salida p{margin-bottom:12px}

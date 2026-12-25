@@ -12,6 +12,7 @@ mod version;
 use nucleo::{Aviso, Corrida, Mision, Rol};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -21,7 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(default)]
 struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo> }
 
-struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>> }
+struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize }
 
 impl App {
     fn buscar(&self, id: &str) -> Result<Arc<Corrida>, String> { self.misiones.lock().unwrap().get(id).cloned().ok_or_else(|| "Esa misión ya no existe.".into()) }
@@ -90,6 +91,7 @@ fn buscar_version() -> Result<Option<version::Version>, String> { version::busca
 /// Instala la última versión y vuelve a abrir la app con ella.
 #[tauri::command(async)]
 fn actualizar(h: AppHandle, app: State<App>) -> Result<(), String> {
+    if app.editados.load(Ordering::SeqCst) > 0 { return Err("Tienes archivos editados sin guardar. Guárdalos o descártalos antes de actualizar.".into()); }
     let libre = || if app.misiones.lock().unwrap().values().any(|c| c.foto().estado == nucleo::Estado::Viva) { Err("Hay agentes trabajando. Espera a que terminen o detenlos antes de actualizar.".to_string()) } else { Ok(()) };
     libre()?;
     let ruta = version::instalar()?;
@@ -126,7 +128,26 @@ fn raiz(app: &App, id: Option<String>, proyecto: String) -> PathBuf {
 #[tauri::command(async)]
 fn carpeta(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<Vec<archivos::Entrada>, String> { archivos::listar(&raiz(&app, id, proyecto), &ruta) }
 #[tauri::command(async)]
-fn leer(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<String, String> { archivos::leer(&raiz(&app, id, proyecto), &ruta) }
+fn abrir_texto(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<archivos::Texto, String> { archivos::abrir_texto(&raiz(&app, id, proyecto), &ruta) }
+/// `copia` es la del equipo si se abrió desde ahí. Si ya no existe, no se guarda en otra parte.
+#[tauri::command(async)]
+fn guardar_texto(app: State<App>, id: Option<String>, proyecto: String, copia: Option<String>, ruta: String, texto: String, huella: Option<String>) -> Result<String, String> {
+    let dir = match copia {
+        None => proyecto,
+        Some(c) => {
+            let m = app.buscar(&id.unwrap_or_default())?.foto();
+            if m.worktree.as_deref() != Some(c.as_str()) { return Err("La copia del equipo donde estaba este archivo ya no existe.".into()); }
+            if m.estado == nucleo::Estado::Viva { return Err("El equipo está trabajando en esta copia. Espera a que termine o detenlo.".into()); }
+            c
+        }
+    };
+    archivos::guardar_texto(Path::new(&dir), &ruta, &texto, huella.as_deref())
+}
+/// La interfaz avisa cuántos archivos editados faltan por guardar, para no cerrar la ventana sin preguntar.
+#[tauri::command]
+fn editados(app: State<App>, n: usize) { app.editados.store(n, Ordering::SeqCst); }
+#[tauri::command]
+fn salir(h: AppHandle) { h.exit(0); }
 #[tauri::command(async)]
 fn huella(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<String, String> { archivos::huella(&raiz(&app, id, proyecto), &ruta) }
 #[tauri::command(async)]
@@ -259,10 +280,13 @@ fn main() {
                     misiones.insert(m.id.clone(), Corrida::cargar(m, &datos, Arc::new(motor::Agentes), aviso(app.handle().clone(), &datos)));
                 }
             }
-            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
+            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles), editados: AtomicUsize::new(0) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+            if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
+        })
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

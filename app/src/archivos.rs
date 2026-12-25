@@ -48,6 +48,47 @@ pub fn leer(raiz: &Path, ruta: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
+/// Un archivo abierto en el editor.
+#[derive(Serialize, Debug)]
+pub struct Texto { pub texto: String, pub huella: String, pub utf8: bool, /** Por qué no se puede editar, si es el caso. */ pub fijo: Option<&'static str> }
+
+/// Cómo termina las líneas un archivo. El editor solo usa `\n`, así que al guardar hay que devolverlas como estaban.
+fn finales(t: &str) -> Result<&'static str, &'static str> {
+    let (crlf, lf, cr) = (t.matches("\r\n").count(), t.matches('\n').count(), t.matches('\r').count());
+    match (crlf, lf, cr) { (0, _, 0) => Ok("\n"), (a, b, c) if a == b && b == c => Ok("\r\n"), _ => Err("Mezcla distintos finales de línea, así que solo se puede leer.") }
+}
+
+pub fn abrir_texto(raiz: &Path, ruta: &str) -> Result<Texto, String> {
+    // La huella va primero: si el archivo cambia mientras se lee, al guardar se notará.
+    let huella = huella(raiz, ruta)?;
+    let texto = leer(raiz, ruta)?;
+    let (f, m) = archivo(raiz, ruta)?;
+    let utf8 = std::fs::read(f).is_ok_and(|b| std::str::from_utf8(&b).is_ok());
+    let fijo = if !utf8 { Some("No está en UTF-8, así que solo se puede leer.") } else if m.permissions().readonly() { Some("No tienes permiso para cambiar este archivo.") } else { finales(&texto).err() };
+    Ok(Texto { texto: texto.trim_start_matches('\u{feff}').replace("\r\n", "\n"), huella, utf8, fijo })
+}
+
+/// Empieza así el aviso que la interfaz reconoce para ofrecer qué hacer.
+const CAMBIO: &str = "El archivo cambió desde que lo abriste";
+
+/// Guarda lo que la persona editó. `antes` es la huella con que lo abrió; sin ella, reemplaza lo que haya.
+pub fn guardar_texto(raiz: &Path, ruta: &str, texto: &str, antes: Option<&str>) -> Result<String, String> {
+    use std::io::Write;
+    let (f, m) = archivo(raiz, ruta)?;
+    if antes.is_some_and(|a| huella(raiz, ruta).is_ok_and(|h| h != a)) { return Err(format!("{CAMBIO}.")); }
+    if m.permissions().readonly() { return Err("No tienes permiso para cambiar este archivo.".into()); }
+    let actual = String::from_utf8(std::fs::read(&f).map_err(|e| format!("No se pudo leer {ruta}: {e}"))?).map_err(|_| "El archivo no está en UTF-8.")?;
+    let mut nuevo = if actual.starts_with('\u{feff}') { String::from('\u{feff}') } else { String::new() };
+    nuevo += &texto.replace('\n', finales(&actual)?);
+    if nuevo.len() as u64 > MAX { return Err("El archivo quedaría demasiado grande para editarlo aquí.".into()); }
+    // Se escribe aparte y se renombra: si algo falla, el original queda intacto.
+    let tmp = f.with_file_name(format!(".{}.nexoade-{}", f.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let r = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
+        .and_then(|mut t| { t.set_permissions(m.permissions())?; t.write_all(nuevo.as_bytes())?; t.sync_all() }).and_then(|_| std::fs::rename(&tmp, &f));
+    if let Err(e) = r { let _ = std::fs::remove_file(&tmp); return Err(format!("No se pudo guardar {ruta}: {e}")); }
+    huella(raiz, ruta)
+}
+
 /// Carpeta de fuera del proyecto que se puede compartir con los agentes, en solo lectura.
 pub fn compartible(ruta: &str, casa: &Path, datos: &Path) -> Result<PathBuf, String> {
     let d = Path::new(ruta).canonicalize().ok().filter(|d| d.is_dir()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
@@ -171,6 +212,36 @@ mod pruebas {
         std::os::unix::fs::symlink("x.desktop", p.join("falso.pdf")).unwrap();
         assert!(documento(&p, "x.PDF").is_ok());
         for malo in ["x.desktop", "falso.pdf", "bin", "../x.pdf"] { assert!(documento(&p, malo).is_err(), "{malo}"); }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn guarda_sin_pisar_ni_cambiar_el_formato() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("nexoade-edita-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let p = base.join("p");
+        std::fs::create_dir_all(p.join(".git")).unwrap();
+        let bytes = |n: &str| std::fs::read(p.join(n)).unwrap();
+        std::fs::write(p.join("w.txt"), "\u{feff}uno\r\ndos\r\n").unwrap();
+        std::fs::set_permissions(p.join("w.txt"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("w.txt", p.join("enlace")).unwrap();
+        let t = abrir_texto(&p, "enlace").unwrap();
+        assert_eq!((t.texto.as_str(), t.fijo), ("uno\ndos\n", None));
+        let h = guardar_texto(&p, "enlace", "uno\ntres\n", Some(&t.huella)).unwrap();
+        assert_eq!(bytes("w.txt"), "\u{feff}uno\r\ntres\r\n".as_bytes());
+        assert!(p.join("enlace").is_symlink() && p.join("w.txt").metadata().unwrap().permissions().mode() & 0o777 == 0o755 && h == huella(&p, "w.txt").unwrap());
+        // Otra persona o un agente lo cambió: no se pisa salvo que se pida.
+        assert!(guardar_texto(&p, "w.txt", "x", Some(&t.huella)).unwrap_err().starts_with(CAMBIO));
+        assert_eq!(bytes("w.txt"), "\u{feff}uno\r\ntres\r\n".as_bytes());
+        guardar_texto(&p, "w.txt", "x", None).unwrap();
+        std::fs::write(p.join("latin"), b"a\xf1o").unwrap();
+        std::fs::write(p.join("mezcla"), "a\r\nb\n").unwrap();
+        std::fs::write(base.join("secreto"), "x").unwrap();
+        std::fs::write(p.join(".git/config"), "x").unwrap();
+        assert!(!abrir_texto(&p, "latin").unwrap().utf8 && abrir_texto(&p, "mezcla").unwrap().fijo.is_some());
+        for malo in ["latin", "mezcla", "../secreto", ".git/config", "no-existe"] { assert!(guardar_texto(&p, malo, "z", None).is_err(), "{malo}"); }
+        assert_eq!((bytes("latin").as_slice(), std::fs::read_dir(&p).unwrap().count()), (&b"a\xf1o"[..], 5), "sin temporales sueltos");
         std::fs::remove_dir_all(base).unwrap();
     }
 

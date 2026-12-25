@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.7.0
+
+- **Edita archivos en la app:** abre uno en Archivos y escribe. Tiene colores por lenguaje, números de línea, sangría automática, deshacer y Ctrl+S para guardar.
+- **No pierdes cambios:** lo que no guardas se conserva al cambiar de archivo o de chat, y la app te pregunta antes de cerrarse. Si el archivo cambió por otro lado, eliges qué versión queda.
+- **Sin chocar con el equipo:** mientras los agentes trabajan en su copia, esos archivos solo se pueden leer.
+- **Íconos nuevos:** cada tipo de archivo y de carpeta tiene el suyo, con color.
+
 ## 0.6.1
 
 - **Tus skills se usan solas:** las que tienes instaladas ahora parten en «Cuando sirva», y el Director elige las que ayudan en cada pedido. Antes la mayoría partía apagada. Se respeta lo que ya hayas elegido.
