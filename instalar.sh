@@ -4,7 +4,7 @@
 # Para quitarla, agrega al final:  -s -- --quitar
 set -eu
 
-base=${NEXOADE_DESCARGAS:-https://github.com/VichoMatus/NexoADE/releases/latest/download}
+sitio=${NEXOADE_SITIO:-https://github.com/VichoMatus/NexoADE/releases}
 programa=nexoade-linux-x86_64
 bin=$HOME/.local/bin
 datos=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -27,9 +27,13 @@ principal() {
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  echo "Descargando NexoADE"
+  # Tras publicar, GitHub puede mezclar por unos minutos dos versiones en "latest". Por eso solo se le pregunta cuál es.
+  curl -fsSL --retry 2 -o "$tmp/version.json" "$sitio/latest/download/version.json" || fallar "No se pudo consultar la última versión. Revisa tu conexión e inténtalo de nuevo."
+  numero=$(sed -n 's/^ *"version": *"\([0-9][0-9.]*\)".*/\1/p' "$tmp/version.json")
+  [ -n "$numero" ] || fallar "GitHub respondió algo que el instalador no entiende. Inténtalo más tarde."
+  echo "Descargando NexoADE $numero"
   for f in "$programa" "$programa.sha256" nexoade.png; do
-    curl -fsSL --retry 2 -o "$tmp/$f" "$base/$f" || fallar "No se pudo descargar $f. Revisa tu conexión e inténtalo de nuevo."
+    curl -fsSL --retry 2 -o "$tmp/$f" "$sitio/download/v$numero/$f" || fallar "No se pudo descargar $f. Revisa tu conexión e inténtalo de nuevo."
   done
   (cd "$tmp" && sha256sum -c "$programa.sha256" >/dev/null 2>&1) || fallar "La descarga llegó dañada. Inténtalo de nuevo."
   chmod 755 "$tmp/$programa"
