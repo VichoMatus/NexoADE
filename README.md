@@ -20,22 +20,35 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Tipos de proyecto:** propio, grupal, de estudio, de trabajo o de código abierto.
 - **Panel lateral:** actividad de cada agente, archivos y cambios en vivo. También puedes cambiar de rama y abrir una terminal.
 
-## Requisitos
+## Instalar
 
-Por ahora solo funciona en Linux.
+Funciona en Linux x86_64. Copia esto en una terminal:
 
-- Git, curl y WebKitGTK 4.1.
-- Rust estable, para compilar.
-- Al menos un modelo, con la sesión ya iniciada: `claude`, `codex`, `agy` (Gemini) u Ollama. Gemini necesita además `bwrap` y `xdg-dbus-proxy`.
+```bash
+curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh | sh
+```
 
-## Compilar
+Se instala solo para tu usuario, sin permisos de administrador. Si falta algo en tu sistema, el instalador te dice qué comando usar. Después, NexoADE te avisa cuando hay una versión nueva y se actualiza con un botón.
+
+Necesitas al menos un modelo: `claude`, `codex` o `agy` (Gemini) con la sesión ya iniciada, u Ollama. Gemini usa además `bwrap` y `xdg-dbus-proxy`.
+
+Para quitarla:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh | sh -s -- --quitar
+```
+
+## Desarrollar
+
+Necesitas Rust estable y los archivos de desarrollo de WebKitGTK 4.1.
 
 ```bash
 cd app
 cargo test
-cargo build --release
-install -Dm755 target/release/nexoade ~/.local/bin/nexoade
+cargo run
 ```
+
+Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit en `main` y ejecuta `./publicar.sh 0.3.0`. GitHub la compila, la prueba y la publica; la app avisa sola a quienes la usan.
 
 ## Estructura
 
@@ -44,6 +57,7 @@ install -Dm755 target/release/nexoade ~/.local/bin/nexoade
 - `app/src/motor.rs`: Claude Code, Codex y Gemini, con sus permisos.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/archivos.rs`: explorador de archivos y terminal.
+- `app/src/version.rs`: avisos e instalación de versiones nuevas.
 - `maqueta/`: primera maqueta, con datos simulados.
 
 ## Datos y privacidad

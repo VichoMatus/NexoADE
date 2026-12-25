@@ -1,0 +1,62 @@
+name: Publicar versión
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    # Un sistema más antiguo produce un programa que abre en más distribuciones.
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Instalar lo necesario
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git jq pkg-config libwebkit2gtk-4.1-dev librsvg2-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Comprobar que la etiqueta coincida con la versión
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)"
+      - name: Probar y compilar
+        working-directory: app
+        run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.com
+          cargo test --release --locked
+          cargo build --release --locked
+      - name: Preparar los archivos
+        run: |
+          mkdir salida
+          cp app/target/release/nexoade salida/nexoade-linux-x86_64
+          cp app/icons/icon.png salida/nexoade.png
+          ./empaquetar.sh "${GITHUB_REF_NAME#v}" salida
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salida
+          path: salida
+          if-no-files-found: error
+
+  publicar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: salida
+          path: salida
+      - name: Crear la publicación
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv salida/notas.md notas.md
+          gh release create "$GITHUB_REF_NAME" salida/* --verify-tag --title "NexoADE ${GITHUB_REF_NAME#v}" --notes-file notas.md

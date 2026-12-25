@@ -16,7 +16,7 @@ const reloj=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`
 function hace(ms){const m=(Date.now()-ms)/60000;return m<1?'ahora':m<60?Math.floor(m)+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' d'}
 
 let ajustes={configurado:false,proveedores:[],proyectos:{}},ideas={},respuestas={};
-let catalogo=null,roles=[],chats=new Map(),borrados=new Set(),proyectos=pref('proyectos')||[],proyecto=pref('proyecto'),abierto={},borradores={},repos={},diffs={};
+let catalogo=null,roles=[],chats=new Map(),borrados=new Set(),proyectos=pref('proyectos')||[],proyecto=pref('proyecto'),abierto={},borradores=pref('borradores')||{},repos={},diffs={};
 let vista='agentes',plegado={},confirmar=null,rolSel='director',ventana={lado:pref('lado')??true,panel:pref('panel')??true};
 if(!proyectos.includes(proyecto))proyecto=proyectos[0]??null;
 const clave=()=>proyecto+'|'+(abierto[proyecto]||'');
@@ -114,6 +114,19 @@ function otroServidor(listo){const d={nombre:SERVICIOS[0][0],url:SERVICIOS[0][1]
   const tipo=h('select',{onchange:e=>{const[a,x]=SERVICIOS[e.target.value];d.nombre=n.value=a==='Otro'?'':a;d.url=u.value=x}},...SERVICIOS.map(([t],i)=>h('option',{value:i},t)));
   return h('details',{className:'otro',open:otroAbierto,ontoggle:e=>otroAbierto=e.target.open},h('summary',{},'Conectar otro servicio o servidor'),h('p',{className:'nota'},'Sirve cualquiera compatible con la API de OpenAI. La clave se guarda solo en este equipo, en un archivo que únicamente tu usuario puede leer.'),
     h('form',{onsubmit:intentar(async e=>{e.preventDefault();if(b.disabled)return;b.disabled=true;b.textContent='Comprobando';try{const id=await invoke('agregar_servidor',d);otroAbierto=false;await buscarModelos('abiertos');listo(id)}finally{b.disabled=false;b.textContent='Conectar'}})},campo('o-tipo','Servicio',tipo),campo('o-nombre','Nombre',n),campo('o-url','Dirección',u),campo('o-clave','Clave de API, si la pide',h('input',{type:'password',autocomplete:'off',oninput:e=>d.clave=e.target.value})),h('div',{className:'acciones'},b)))}
+/* Versiones */
+let nueva=null,actual=null,instalando=false;
+async function buscarVersion(){nueva=await invoke('buscar_version');const b=$('nueva');b.hidden=!nueva;if(nueva)b.replaceChildren(icono('arriba'),'Actualizar a '+nueva.version);return nueva}
+function verVersion(){const b=h('button',{className:'blanco',disabled:instalando,onclick:async()=>{instalando=true;b.disabled=true;b.textContent='Descargando';guardarBorrador();pref('borradores',borradores);try{await invoke('actualizar')}catch(e){error(e);b.disabled=false;b.textContent='Actualizar y reabrir'}finally{instalando=false}}},instalando?'Descargando':'Actualizar y reabrir');
+  pantalla(h('h1',{},'NexoADE '+nueva.version+' está disponible'),h('p',{className:'tenue'},`Tienes la ${actual.version}. Tus chats, ajustes y proyectos se conservan.`),h('div',{className:'notas'},documento(nueva.notas)),h('div',{className:'acciones'},b,h('button',{onclick:salir},'Más tarde')))}
+function verNovedades(){pantalla(h('h1',{},'NexoADE se actualizó a la '+actual.version),h('div',{className:'notas'},documento(actual.notas)),h('div',{className:'acciones'},h('button',{className:'blanco',onclick:inicio},'Continuar')))}
+function avisosVersion(){const b=h('button',{type:'button',className:'borde',onclick:async()=>{b.disabled=true;b.textContent='Buscando';try{if(await buscarVersion())return verVersion();b.textContent='Tienes la última versión'}catch(e){error(e);b.textContent='Buscar versión nueva'}b.disabled=false}},'Buscar versión nueva');
+  return h('fieldset',{className:'seccion'},h('legend',{},'Actualizaciones'),h('label',{className:'opcion'},h('input',{type:'checkbox',checked:!ajustes.sin_avisos,onchange:e=>ajustes.sin_avisos=!e.target.checked}),h('span',{},h('strong',{},'Avisarme cuando haya una versión nueva'),h('span',{className:'tenue'},'Consulta GitHub al abrir y cada seis horas. Nada se instala sin que lo aceptes.'))),h('div',{className:'lugar version'},b,h('span',{className:'tenue'},'Usas NexoADE '+actual.version)))}
+$('nueva').onclick=verVersion;
+// Sin conexión no hay nada que avisar: se volverá a intentar más tarde.
+const avisarVersion=()=>{if(ajustes.configurado&&!ajustes.sin_avisos)buscarVersion().catch(()=>{})};
+setInterval(avisarVersion,6*3600e3);
+
 /* Relevo: quién sigue cuando a un modelo se le acaban los tokens */
 const relevoDe=p=>{const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];return{motor:p.id,modelo:m.id,esfuerzo:m.normal}};
 function ordenarRelevos(){const v=ajustes.relevos||[],n=[...v.filter(r=>ajustes.proveedores.includes(r.motor)),...conectados().filter(p=>p.modelos.length&&!v.some(r=>r.motor===p.id)).map(relevoDe)],cambio=JSON.stringify(n)!==JSON.stringify(v);ajustes.relevos=n;return cambio}
@@ -157,7 +170,7 @@ function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);c
     listo||on?h('button',{type:'button',className:'borde','aria-pressed':on,'aria-label':(on?'Desconectar ':'Conectar ')+p.nombre,onclick:()=>{on?elegidos.delete(p.id):elegidos.add(p.id);pinta()}},on?[icono('ok'),'Conectado']:'Conectar'):null)};
   const util=catalogo?.some(p=>!p.falta&&elegidos.has(p.id));
   pantalla(h('h1',{},primera?'Conecta tus modelos':'Ajustes'),h('p',{className:'tenue'},'NexoADE usa los programas que ya tienes instalados, con tu propia sesión. También puedes sumar modelos abiertos.'),
-    h('ul',{className:'proveedores'},...(catalogo||[]).map(fila),revisando?h('li',{className:'tenue'},'Buscando modelos en tu equipo'):null),otroServidor(id=>{elegidos.add(id);pinta()}),primera?null:relevos(elegidos),
+    h('ul',{className:'proveedores'},...(catalogo||[]).map(fila),revisando?h('li',{className:'tenue'},'Buscando modelos en tu equipo'):null),otroServidor(id=>{elegidos.add(id);pinta()}),primera?null:relevos(elegidos),primera?null:avisosVersion(),
     h('div',{className:'acciones'},h('button',{className:'blanco',disabled:!util,onclick:intentar(async()=>{ajustes={...ajustes,configurado:true,proveedores:[...elegidos]};reasignar();ordenarRelevos();await guardarAjustes();await invoke('guardar_roles',{roles});document.body.classList.remove('primera');if(primera)inicio();else salir()})},primera?'Continuar':'Guardar'),
       primera?null:h('button',{onclick:()=>{ajustes={...previos,proveedores:ajustes.proveedores};salir()}},'Cancelar'),h('button',{disabled:revisando,onclick:()=>{buscarModelos();pinta()}},revisando?'Revisando':'Revisar de nuevo')),
     !revisando&&!util?h('p',{className:'nota'},'Conecta al menos uno para continuar.'):null)}
@@ -297,5 +310,5 @@ document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').op
 intentar(async()=>{if(pref('ancho'))$('panel').style.setProperty('--ancho',pref('ancho')+'px');
   let pendiente=false;await listen('mision',({payload:m})=>{recibir(m);if(pendiente)return;pendiente=true;requestAnimationFrame(()=>{pendiente=false;pestanas();lado();hilo();componer();panel()})});
   buscarModelos().then(()=>{if(!ajustes.configurado||!$('pantalla').hidden)return;if(ordenarRelevos())guardarAjustes().catch(error);panel();if($('menu').matches(':popover-open')&&!$('menu').className)menuModelos();if($('dialogo').open)equipo()});
-  ajustes=await invoke('ajustes');roles=await invoke('roles');(await invoke('listar')).forEach(recibir);if(!pref('proyectos')){proyectos=[...new Set([...chats.values()].map(m=>m.repo))];proyecto=proyectos[0]??null}ajustes.configurado?inicio():configuracion()})();
+  ajustes=await invoke('ajustes');roles=await invoke('roles');actual=await invoke('novedades');pref('borradores',{});(await invoke('listar')).forEach(recibir);if(!pref('proyectos')){proyectos=[...new Set([...chats.values()].map(m=>m.repo))];proyecto=proyectos[0]??null}const antes=pref('version');pref('version',actual.version);avisarVersion();if(!ajustes.configurado)configuracion();else if(antes!==actual.version&&actual.notas)verNovedades();else inicio()})();
 function inicio(){irA(proyecto,proyecto?suyos(proyecto)[0]?.id:undefined)}

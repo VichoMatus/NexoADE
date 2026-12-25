@@ -268,3 +268,8 @@ figcaption{font-size:12.5px;color:var(--tenue);display:flex;align-items:center;g
 .relevos span{display:inline-block;width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .relevos select{width:calc(100% - 170px)}
 .relevos .icono{display:inline-block;padding:6px;margin-left:8px}
+
+/* Versiones */
+#nueva{display:flex;align-items:center;gap:7px;align-self:center;padding:4px 11px;color:var(--c-verde);white-space:nowrap;flex:none}
+.notas{display:grid;gap:8px;margin:14px 0 8px}
+.lugar.version{margin:8px 0 0}

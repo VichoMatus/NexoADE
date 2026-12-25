@@ -3,6 +3,7 @@ mod abierto;
 mod archivos;
 mod motor;
 mod nucleo;
+mod version;
 
 use nucleo::{Aviso, Corrida, Mision, Rol};
 use std::collections::BTreeMap;
@@ -14,7 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 /// Lo que la persona eligió en la configuración inicial y en cada proyecto.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 #[serde(default)]
-struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, relevos: Vec<nucleo::Relevo> }
+struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo> }
 
 struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>> }
 
@@ -75,6 +76,24 @@ fn cambiar_rama(app: State<App>, proyecto: String, rama: String, crear: bool) ->
     // El director lee la carpeta del proyecto: cambiarla a mitad de un mensaje le mezclaría dos versiones.
     if app.misiones.lock().unwrap().values().map(|c| c.foto()).any(|m| m.repo == proyecto && m.estado == nucleo::Estado::Viva) { return Err("Hay agentes trabajando en este proyecto. Espera o detenlos antes de cambiar de rama.".into()); }
     nucleo::cambiar_rama(Path::new(&proyecto), &rama, crear)
+}
+
+#[tauri::command]
+fn novedades() -> version::Version { version::novedades() }
+#[tauri::command(async)]
+fn buscar_version() -> Result<Option<version::Version>, String> { version::buscar() }
+
+/// Instala la última versión y vuelve a abrir la app con ella.
+#[tauri::command(async)]
+fn actualizar(h: AppHandle, app: State<App>) -> Result<(), String> {
+    let libre = || if app.misiones.lock().unwrap().values().any(|c| c.foto().estado == nucleo::Estado::Viva) { Err("Hay agentes trabajando. Espera a que terminen o detenlos antes de actualizar.".to_string()) } else { Ok(()) };
+    libre()?;
+    let ruta = version::instalar()?;
+    // La descarga puede tardar: alguien pudo pedir algo mientras tanto.
+    libre().map_err(|_| "La versión nueva ya está instalada. Se usará la próxima vez que abras NexoADE, porque ahora hay agentes trabajando.".to_string())?;
+    version::reabrir(&ruta)?;
+    h.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -147,6 +166,9 @@ fn borrar(app: State<App>, id: String) -> Result<(), String> {
 }
 
 fn main() {
+    // El instalador y las actualizaciones lo usan para comprobar que el programa abre en este sistema.
+    if std::env::args().nth(1).as_deref() == Some("--version") { println!("NexoADE {}", version::ACTUAL); return; }
+    version::iniciar();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -167,7 +189,7 @@ fn main() {
             app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
