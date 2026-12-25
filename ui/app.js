@@ -1,5 +1,7 @@
 const COLORES=['verde','lila','ambar','azul','coral','cian'],ESFUERZOS={none:'Sin razonar',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',ultra:'Ultra',on:'Razonando'};
-const TAREA={director:'Habla contigo y reparte el trabajo. Solo lee.',editor:'Escribe el código en una copia aparte.',control:'Revisa el cambio y puede devolverlo. Solo lee.',tutor:'Explica lo que hizo el equipo con resúmenes y diagramas. Participa solo en proyectos en modo aprender. Solo lee.'};
+const TAREA={director:'Habla contigo y reparte el trabajo. Solo lee.',editor:'Escribe el código en una copia aparte.',control:'Revisa el cambio y puede devolverlo. Solo lee.',tutor:'Explica lo que hizo el equipo con resúmenes y diagramas. Participa solo en proyectos en modo aprender. Solo lee.',consultor:'Busca en internet lo que el Director le pregunta y trae las fuentes. No ve tu proyecto ni tus archivos. Funciona con modelos de Claude y Codex.'};
+// Los mismos que acepta `busca` en motor.rs.
+const sabeBuscar=m=>m==='claude'||m==='codex';
 const pref=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch{return null}};
 const nombreDe=r=>r.split('/').filter(Boolean).pop()||r;
 const colorDe=r=>COLORES[[...r].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%COLORES.length];
@@ -29,6 +31,7 @@ function linea(t){const r=[];let i=0;for(const m of t.matchAll(MARCAS)){r.push(t
 // Un archivo del proyecto se abre en el visor. Lo demás muestra solo su texto, con la dirección al pasar el mouse.
 function enlace(texto,url){let r=url.replace(/^file:\/\//,'').replace(/#.*$/,'').replace(/(:\d+){1,2}$/,'');try{r=decodeURIComponent(r)}catch{}
   const b=[chat()?.worktree,proyecto].find(b=>b&&r.startsWith(b+'/'));r=b?r.slice(b.length+1):/^([a-z][\w+.-]*:|\/|~|$)/i.test(r)?null:r.replace(/^\.\//,'');
+  if(/^https?:\/\/[^\s]+$/i.test(url))return h('button',{type:'button',className:'enlace',title:url,onclick:intentar(()=>invoke('abrir_enlace',{url}))},linea(texto));
   return r&&!r.split('/').includes('..')?h('button',{type:'button',className:'enlace',title:r,onclick:()=>mostrarArchivo(r)},linea(texto)):h('span',{className:'enlace',title:url},linea(texto))}
 
 /* Pestañas */
@@ -146,7 +149,7 @@ function relevos(elegidos){const v=ajustes.relevos||[],lista=h('ol',{className:'
   return h('fieldset',{className:'seccion'},h('legend',{},'Si un modelo se queda sin tokens'),h('label',{className:'opcion'},h('input',{type:'checkbox',checked:!ajustes.sin_relevo,onchange:e=>{ajustes.sin_relevo=!e.target.checked;lista.hidden=!e.target.checked}}),h('span',{},h('strong',{},'Seguir con otro automáticamente'),h('span',{className:'tenue'},'El siguiente de la lista con tokens retoma el trabajo en la misma copia. El agotado se vuelve a probar a los 30 minutos.'))),lista)}
 const guardarAjustes=()=>invoke('guardar_ajustes',{ajustes});
 const conectados=()=>catalogo?.filter(p=>ajustes.proveedores.includes(p.id))||[];
-const enEquipo=()=>roles.filter(r=>r.activo&&(r.tipo!=='tutor'||ajustes.proyectos[proyecto]?.aprender));
+const enEquipo=()=>roles.filter(r=>r.activo&&(r.tipo!=='tutor'||ajustes.proyectos[proyecto]?.aprender)&&(r.tipo!=='consultor'||sabeBuscar(r.motor)&&ajustes.proveedores.includes(r.motor)));
 function pantalla(...hijos){$('menu').matches(':popover-open')&&$('menu').hidePopover();$('cuerpo').hidden=true;$('pantalla').hidden=false;$('pantalla').replaceChildren(h('div',{},...hijos));$('pantalla').scrollTop=0}
 function salir(){avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;hiloFirma='';todo();proyecto&&$('texto').focus()}
 const opcion=(name,value,actual,titulo,texto,alCambiar)=>h('label',{className:'opcion'},h('input',{type:'radio',name,value,checked:value===actual,onchange:()=>alCambiar(value)}),h('span',{},h('strong',{},titulo),h('span',{className:'tenue'},texto)));
@@ -215,7 +218,9 @@ function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);c
       primera?null:h('button',{onclick:()=>{ajustes={...previos,proveedores:ajustes.proveedores};salir()}},'Cancelar'),h('button',{disabled:revisando,onclick:()=>{buscarModelos();pinta()}},revisando?'Revisando':'Revisar de nuevo')),
     !revisando&&!util?h('p',{className:'nota'},'Conecta al menos uno para continuar.'):null)}
 // Nadie queda con un modelo que se acaba de desconectar.
-function reasignar(){const p=conectados().find(p=>p.modelos.length);if(!p)return;const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];for(const r of roles)if(!ajustes.proveedores.includes(r.motor))Object.assign(r,{motor:p.id,modelo:m.id,esfuerzo:m.normal})}
+function reasignar(){const p=conectados().find(p=>p.modelos.length);if(!p)return;const m=p.modelos.find(m=>m.id==='claude-sonnet-5-6')||p.modelos[0];for(const r of roles)if(!ajustes.proveedores.includes(r.motor)){
+    // El Consultor solo cambia a un modelo que sepa buscar. Si no hay, conserva el suyo y queda sin participar.
+    const q=r.tipo!=='consultor'?p:conectados().find(p=>p.modelos.length&&sabeBuscar(p.id));if(!q)continue;const n=q===p?m:q.modelos[0];Object.assign(r,{motor:q.id,modelo:n.id,esfuerzo:n.normal})}}
 function nuevaIdea(){const c=base(),d={padre:pref('padre')||'',nombre:'',idea:''},lugar=h('span',{className:'tenue'},d.padre||'Aún no eliges un lugar'),b=h('button',{className:'blanco'},'Empezar entrevista');
   const elegir=intentar(async()=>{const p=await invoke('elegir_carpeta',{titulo:'Dónde crear el proyecto'});if(p){d.padre=p;pref('padre',p);lugar.textContent=p}});
   pantalla(h('h1',{},'Crear desde una idea'),h('p',{className:'tenue'},'El Director te hará preguntas y cuestionará la idea hasta tener un plan claro. No se programa nada hasta que lo apruebes.'),
@@ -355,7 +360,7 @@ const proveedor=r=>catalogo?.find(p=>p.id===r.motor),modelo=r=>proveedor(r)?.mod
 const nombreModelo=r=>(modelo(r)?.nombre||r.modelo)+(r.esfuerzo?' '+(ESFUERZOS[r.esfuerzo]||r.esfuerzo).toLowerCase():'');
 function selectores(r,alCambiar){const cambiar=f=>e=>{f(e.target.value);guardarRoles();alCambiar()};
   const m=h('select',{'aria-label':'Modelo de '+r.nombre,onchange:cambiar(v=>{const[motor,...id]=v.split('|');r.motor=motor;r.modelo=id.join('|');const n=modelo(r);if(!n.esfuerzos.includes(r.esfuerzo))r.esfuerzo=n.normal})},
-    ...(modelo(r)&&ajustes.proveedores.includes(r.motor)?[]:[h('option',{value:r.motor+'|'+r.modelo},r.modelo+(revisando||!catalogo?'':' (no disponible)'))]),...conectados().filter(p=>p.modelos.length).map(p=>h('optgroup',{label:p.nombre},...p.modelos.map(x=>h('option',{value:p.id+'|'+x.id},x.nombre)))));m.value=r.motor+'|'+r.modelo;
+    ...(modelo(r)&&ajustes.proveedores.includes(r.motor)?[]:[h('option',{value:r.motor+'|'+r.modelo},r.modelo+(revisando||!catalogo?'':' (no disponible)'))]),...conectados().filter(p=>p.modelos.length&&(r.tipo!=='consultor'||sabeBuscar(p.id))).map(p=>h('optgroup',{label:p.nombre},...p.modelos.map(x=>h('option',{value:p.id+'|'+x.id},x.nombre)))));m.value=r.motor+'|'+r.modelo;
   const xs=modelo(r)?.esfuerzos||(r.esfuerzo?[r.esfuerzo]:[]),e=h('select',{'aria-label':'Esfuerzo de '+r.nombre,disabled:!xs.length,onchange:cambiar(v=>r.esfuerzo=v)},...(xs.length?[...(xs.includes(r.esfuerzo)?[]:[h('option',{value:''},'Normal')]),...xs.map(x=>h('option',{value:x},ESFUERZOS[x]||x))]:[h('option',{},'Único')]));if(xs.length)e.value=r.esfuerzo||'';
   return[m,e]}
 const faltantes=()=>catalogo?conectados().filter(p=>p.falta).map(p=>h('p',{className:'nota'},`${p.nombre}: ${p.falta}`)):[h('p',{className:'nota'},'Buscando modelos disponibles')];
@@ -368,7 +373,7 @@ function equipo(){const r=roles.find(r=>r.id===rolSel)||roles[0],[mo,es]=selecto
   $('dialogo').replaceChildren(h('div',{className:'dos'},h('nav',{},h('h2',{},'Equipo'),...roles.map(x=>h('button',{className:x.activo?'':'fuera',c:x.color,'aria-current':x===r,onclick:()=>{rolSel=x.id;equipo()}},h('span',{className:'punto'}),x.nombre)),
     h('button',{className:'tenue',onclick:()=>{rolSel='r'+Date.now();roles.push({id:rolSel,nombre:'Rol nuevo',color:COLORES[roles.length%6],...(({motor,modelo,esfuerzo})=>({motor,modelo,esfuerzo}))(roles.find(r=>r.tipo==='director')),tipo:'control',activo:true,instrucciones:'Describe qué debe comprobar este rol.'});guardarRoles();equipo();$('r-n').select()}},icono('mas'),'Agregar rol')),
     h('div',{},h('p',{className:'tenue'},TAREA[r.tipo]),campo('r-n','Nombre',h('input',{value:r.nombre,maxLength:30,onchange:e=>{r.nombre=e.target.value.trim()||'Sin nombre';guardarRoles();equipo()}})),h('div',{className:'par'},campo('r-m','Modelo',mo),campo('r-e','Esfuerzo',es)),...faltantes(),campo('r-i','Instrucciones',h('textarea',{value:r.instrucciones,oninput:e=>{r.instrucciones=e.target.value;guardarRoles()}})),
-      h('div',{className:'acciones'},['control','tutor'].includes(r.tipo)?h('button',{className:'borde',onclick:()=>{r.activo=!r.activo;guardarRoles();equipo()}},r.activo?'Sacar del equipo':'Incluir en el equipo'):null,h('span',{className:'hueco'}),h('button',{className:'blanco',onclick:()=>$('dialogo').close()},'Listo')))))}
+      h('div',{className:'acciones'},['control','tutor','consultor'].includes(r.tipo)?h('button',{className:'borde',onclick:()=>{r.activo=!r.activo;guardarRoles();equipo()}},r.activo?'Sacar del equipo':'Incluir en el equipo'):null,h('span',{className:'hueco'}),h('button',{className:'blanco',onclick:()=>$('dialogo').close()},'Listo')))))}
 $('equipo').onclick=menuModelos;
 $('dialogo').onclose=()=>panel();
 $('dialogo').onclick=e=>{if(e.target===$('dialogo'))$('dialogo').close()};

@@ -162,6 +162,17 @@ pub fn abrir_fuera(raiz: &Path, ruta: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Abre en el navegador un enlace en el que la persona hizo clic. Solo direcciones web.
+pub fn abrir_enlace(url: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    if !es_web(url) { return Err("Ese enlace no es una dirección web.".into()); }
+    let mut h = Command::new("xdg-open").arg(url).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se encontró xdg-open para abrir el navegador.".to_string())?;
+    std::thread::spawn(move || h.wait());
+    Ok(())
+}
+fn es_web(url: &str) -> bool { url.strip_prefix("https://").or(url.strip_prefix("http://")).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')) && url.len() < 4000 && !url.contains(|c: char| c.is_whitespace() || c.is_control()) }
+
 /// Abre la terminal del sistema en una carpeta.
 pub fn terminal(dir: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
@@ -243,6 +254,12 @@ mod pruebas {
         for malo in ["latin", "mezcla", "../secreto", ".git/config", "no-existe"] { assert!(guardar_texto(&p, malo, "z", None).is_err(), "{malo}"); }
         assert_eq!((bytes("latin").as_slice(), std::fs::read_dir(&p).unwrap().count()), (&b"a\xf1o"[..], 5), "sin temporales sueltos");
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn solo_abre_direcciones_web() {
+        for u in ["https://example.com/a?b=c#d", "http://localhost:3000"] { assert!(es_web(u), "{u}"); }
+        for u in ["file:///etc/passwd", "javascript:alert(1)", "https://", "https://-x", "--help", "https://a b", "/etc/passwd", "HTTPS"] { assert!(!es_web(u), "{u}"); }
     }
 
     #[test]

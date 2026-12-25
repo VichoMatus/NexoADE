@@ -62,6 +62,8 @@ pub struct Agentes;
 
 impl Motor for Agentes {
     fn correr(&self, p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
+        // Buscar fuera exige quitarle el acceso a los archivos, y eso solo está comprobado en estos programas.
+        if p.rol.tipo == Tipo::Consultor && !busca(&p.rol.motor) { return Err("Este modelo no puede buscar en internet desde NexoADE. Elige uno de Claude o Codex.".into()); }
         let correr = match p.rol.motor.as_str() { "codex" => codex, "gemini" => gemini, "claude" => claude, "opencode" => crate::otros::opencode, "copilot" => crate::otros::copilot, _ => crate::abierto::correr };
         let mut p = p;
         // Claude y Antigravity abren las imágenes con su herramienta de lectura; los demás las reciben junto al mensaje.
@@ -90,6 +92,9 @@ impl Motor for Agentes {
         Ok(r)
     }
 }
+
+/// Los que pueden buscar en internet sin ver los archivos del equipo.
+pub fn busca(motor: &str) -> bool { matches!(motor, "claude" | "codex") }
 
 /// Modelos sin tokens, con el momento desde el que vale la pena volver a probarlos.
 static AGOTADOS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
@@ -150,13 +155,15 @@ pub fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_
 /* Claude Code */
 
 fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
-    // Sin Bash ni red: los roles solo leen, y el editor solo escribe dentro del worktree.
-    let (herramientas, modo) = if p.rol.tipo == Tipo::Editor { ("Read,Glob,Grep,Edit,Write", "acceptEdits") } else { ("Read,Glob,Grep", "dontAsk") };
+    // Sin Bash ni red: los roles solo leen, y el editor solo escribe dentro del worktree. El Consultor es al revés: tiene red, pero ningún archivo.
+    let (herramientas, modo) = match p.rol.tipo { Tipo::Editor => ("Read,Glob,Grep,Edit,Write", "acceptEdits"), Tipo::Consultor => ("WebSearch,WebFetch", "dontAsk"), _ => ("Read,Glob,Grep", "dontAsk") };
     let mut c = Command::new("claude");
     c.current_dir(p.dir)
         .args(["--print", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--permission-prompts", "none"])
         .args(["--tools", herramientas, "--permission-mode", modo, "--model", &p.rol.modelo])
         .args(["--append-system-prompt", &format!("{} No puedes ejecutar comandos.", presentar(p.rol))]);
+    // Sin las instrucciones ni skills personales: podrían traer datos que no deben salir a internet.
+    if p.rol.tipo == Tipo::Consultor { c.args(["--safe-mode", "--allowedTools", herramientas]); }
     if let Some(e) = &p.rol.esfuerzo { c.args(["--effort", e]); }
     for d in &p.extra { c.arg("--add-dir").arg(d); }
     // Agregar una carpeta también permitiría editarla.
@@ -198,6 +205,8 @@ fn acciones_claude(v: &Value, dir: &Path) -> Vec<String> {
             "Read" => format!("Leyó `{ruta}`"),
             "Edit" => format!("Editó `{ruta}`"),
             "Write" => format!("Escribió `{ruta}`"),
+            "WebSearch" => format!("Buscó en internet `{}`", corto(i["query"].as_str().unwrap_or(""))),
+            "WebFetch" => format!("Abrió `{}`", corto(i["url"].as_str().unwrap_or(""))),
             "Glob" | "Grep" => format!("Buscó `{}`", i["pattern"].as_str().unwrap_or("")),
             "StructuredOutput" => return None,
             otro => otro.to_string(),
@@ -219,6 +228,14 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
     // Sin la configuración personal, para que no sume servidores MCP ni permisos que NexoADE no controla.
     c.args(["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-m", &p.rol.modelo])
         .args(["-c", &format!("sandbox_mode=\"{sandbox}\""), "-c", "approval_policy=\"never\""]);
+    if p.rol.tipo == Tipo::Consultor {
+        // Su sandbox de lectura deja ver todo el disco, así que se le quita cuanto no sea buscar.
+        c.args(["-c", "web_search=\"live\"", "-c", "project_doc_max_bytes=0"]);
+        for x in ["shell_tool", "unified_exec", "view_image", "apps", "plugins", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "multi_agent", "image_generation", "skill_search", "tool_suggest"] { c.args(["-c", &format!("features.{x}=false")]); }
+    } else {
+        // Codex busca en internet si no se le dice lo contrario, y quien ve el proyecto no debe salir a la red.
+        c.args(["-c", "web_search=\"disabled\""]);
+    }
     if let Some(e) = &p.rol.esfuerzo { c.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]); }
     let archivo = p.esquema.as_ref().map(|e| { let f = std::env::temp_dir().join(unico()); std::fs::write(&f, e.to_string()).map(|_| f) }).transpose().map_err(|e| e.to_string())?;
     if let Some(f) = &archivo { c.arg("--output-schema").arg(f); }
@@ -257,6 +274,7 @@ fn acciones_codex(i: &Value, dir: &Path) -> Vec<String> {
     match i["type"].as_str() {
         Some("agent_message") => i["text"].as_str().map(str::trim).filter(|t| !t.is_empty() && !es_json(t)).map(Into::into).into_iter().collect(),
         Some("command_execution") => vec![format!("Ejecutó `{}`", corto(i["command"].as_str().unwrap_or("")))],
+        Some("web_search") => match (i["query"].as_str().filter(|q| !q.is_empty()), i["results"][0]["url"].as_str()) { (Some(q), _) => vec![format!("Buscó en internet `{}`", corto(q))], (None, Some(u)) => vec![format!("Abrió `{}`", corto(u))], _ => vec![] },
         Some("file_change") => i["changes"].as_array().into_iter().flatten().map(|c| {
             let v = match c["kind"].as_str() { Some("add") => "Escribió", Some("delete") => "Borró", _ => "Editó" };
             format!("{v} `{}`", relativa(c["path"].as_str().unwrap_or(""), dir))

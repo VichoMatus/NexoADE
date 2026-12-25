@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.9.0
+
+- **Agente Consultor:** busca en internet cuando el Director necesita un dato actual, o cuando le pides averiguar algo. Trae un resumen con sus fuentes. Usa modelos de Claude o Codex, y puedes sacarlo en «Equipo».
+- **Tu código no sale con él:** el Consultor recibe solo la pregunta del Director. No ve tu proyecto, tus archivos ni tus notas.
+- **Codex más cerrado:** los demás agentes que usan Codex ven tu proyecto, así que ya no buscan en internet por su cuenta. Eso lo hace el Consultor.
+- **Enlaces:** los que aparecen en el chat ahora se abren en tu navegador.
+
 ## 0.8.1
 
 - **Pregunta por los PRs en el chat:** el Director ahora ve los de tu proyecto. Pídele la lista, o nombra uno por su número para que lea su conversación y sus cambios.

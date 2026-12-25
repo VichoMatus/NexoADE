@@ -192,6 +192,8 @@ fn leer_bytes(app: State<App>, id: Option<String>, proyecto: String, ruta: Strin
 #[tauri::command(async)]
 fn abrir_fuera(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<(), String> { archivos::abrir_fuera(&raiz(&app, id, proyecto), &ruta) }
 #[tauri::command(async)]
+fn abrir_enlace(url: String) -> Result<(), String> { archivos::abrir_enlace(&url) }
+#[tauri::command(async)]
 fn terminal(app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> { archivos::terminal(&raiz(&app, id, proyecto)) }
 
 fn halladas(h: &AppHandle, proyecto: &str, elegidas: &BTreeMap<String, skills::Uso>) -> Vec<skills::Skill> {
@@ -242,7 +244,7 @@ fn cuota(motor: String) -> Result<uso::Cuota, String> { uso::cuota(&motor) }
 
 #[tauri::command(async)]
 fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool, imagenes: Vec<String>) -> Result<String, String> {
-    let roles = app.roles.lock().unwrap().clone();
+    let mut roles = app.roles.lock().unwrap().clone();
     let ajustes = app.ajustes.lock().unwrap().clone();
     let mut config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
     let casa = h.path().home_dir().map_err(|e| e.to_string())?;
@@ -251,6 +253,8 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     if imagenes.len() > nucleo::MAX_IMAGENES { return Err(format!("Puedes adjuntar hasta {} imágenes por mensaje.", nucleo::MAX_IMAGENES)); }
     for i in &imagenes { simple(i)?; }
     config.halladas = halladas(&h, &proyecto, &config.skills);
+    // El Consultor ayuda, pero no hace falta: sin un modelo que busque, el equipo trabaja sin él.
+    for r in roles.iter_mut().filter(|r| r.tipo == nucleo::Tipo::Consultor) { r.activo &= motor::busca(&r.motor) && ajustes.proveedores.contains(&r.motor); }
     if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && !ajustes.proveedores.contains(&r.motor)) {
         return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
     }
@@ -310,7 +314,12 @@ fn main() {
             roles.iter_mut().for_each(nucleo::actualizar_rol);
             // El Tutor llegó después: se suma a los equipos que ya estaban guardados.
             if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Tutor) { roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Tutor)); }
-            let ajustes = std::fs::read(datos.join("ajustes.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let ajustes: Ajustes = std::fs::read(datos.join("ajustes.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            // El Consultor también llegó después. Parte con un modelo conectado que sepa buscar o, si no hay, fuera del equipo.
+            if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Consultor) {
+                let codex = roles.iter().find(|r| r.motor == "codex" && ajustes.proveedores.contains(&r.motor)).cloned();
+                roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Consultor).map(|r| if ajustes.proveedores.contains(&r.motor) { r } else if let Some(c) = &codex { Rol { motor: c.motor.clone(), modelo: c.modelo.clone(), esfuerzo: c.esfuerzo.clone(), ..r } } else { Rol { activo: false, ..r } }));
+            }
             let mut misiones = BTreeMap::new();
             for e in std::fs::read_dir(datos.join("misiones"))?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
                 if let Some(m) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<Mision>(&b).ok()) {
@@ -323,7 +332,7 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
