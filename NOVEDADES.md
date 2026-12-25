@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.5.0
+
+- **Visor de archivos:** en la pestaña Archivos ahora puedes ver PDF, imágenes, Excel, CSV, Word y PowerPoint sin salir de NexoADE.
+- **Ampliar:** cada archivo puede ocupar toda la ventana, y volver al panel con Esc.
+- **Abrir con otro programa:** un botón abre el documento con la aplicación que usas normalmente.
+
 ## 0.4.0
 
 - **Skills:** NexoADE encuentra las que ya tienes instaladas y las de cada proyecto. Bajo el chat puedes ver cuáles están activas y dejarlas en Siempre, Cuando sirva o Apagada.

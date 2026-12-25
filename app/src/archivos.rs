@@ -3,6 +3,9 @@ use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
 const MAX: u64 = 1_000_000;
+const MAX_DOCUMENTO: u64 = 60_000_000;
+/// Lo único que se abre con otro programa: nunca algo que se pueda ejecutar.
+const DOCUMENTOS: [&str; 27] = ["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "svg", "csv", "tsv", "xlsx", "xlsm", "xls", "ods", "docx", "docm", "doc", "odt", "rtf", "pptx", "pptm", "ppsx", "ppt", "odp", "epub"];
 
 /// Convierte una ruta relativa en una real dentro de `raiz`. Rechaza `..`, los enlaces que salen de la carpeta y lo interno de Git.
 pub fn dentro(raiz: &Path, ruta: &str) -> Result<PathBuf, String> {
@@ -45,6 +48,43 @@ pub fn leer(raiz: &Path, ruta: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
+fn archivo(raiz: &Path, ruta: &str) -> Result<(PathBuf, std::fs::Metadata), String> {
+    let f = dentro(raiz, ruta)?;
+    let m = f.metadata().map_err(|_| format!("No existe {ruta}."))?;
+    if !m.is_file() { return Err(format!("{ruta} no es un archivo.")); }
+    Ok((f, m))
+}
+
+/// Cambia cuando cambia el archivo, para no volver a leer un documento que sigue igual.
+pub fn huella(raiz: &Path, ruta: &str) -> Result<String, String> {
+    let (_, m) = archivo(raiz, ruta)?;
+    let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
+    Ok(format!("{}-{t}", m.len()))
+}
+
+pub fn leer_bytes(raiz: &Path, ruta: &str) -> Result<Vec<u8>, String> {
+    let (f, m) = archivo(raiz, ruta)?;
+    if m.len() > MAX_DOCUMENTO { return Err(format!("El archivo es demasiado grande para mostrarlo ({:.0} MB).", m.len() as f64 / 1e6)); }
+    std::fs::read(f).map_err(|e| format!("No se pudo leer {ruta}: {e}"))
+}
+
+fn documento(raiz: &Path, ruta: &str) -> Result<PathBuf, String> {
+    let (f, _) = archivo(raiz, ruta)?;
+    // Se mira el archivo real: un enlace podría tener otro nombre.
+    let ext = f.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if DOCUMENTOS.contains(&ext.as_str()) { Ok(f) } else { Err("NexoADE solo abre documentos e imágenes con otros programas.".into()) }
+}
+
+/// Abre un documento con el programa que la persona usa para ese tipo.
+pub fn abrir_fuera(raiz: &Path, ruta: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let f = documento(raiz, ruta)?;
+    let mut h = Command::new("xdg-open").arg(f).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se encontró xdg-open para abrir el archivo.".to_string())?;
+    std::thread::spawn(move || h.wait());
+    Ok(())
+}
+
 /// Abre la terminal del sistema en una carpeta.
 pub fn terminal(dir: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
@@ -85,6 +125,16 @@ mod pruebas {
         assert!(leer(&p, "bin").unwrap_err().contains("binario"));
         assert!(dentro(&p, "src/nueva/b.txt").unwrap().ends_with("p/src/nueva/b.txt"));
         assert_eq!(listar(&p, "").unwrap().iter().map(|e| e.nombre.as_str()).collect::<Vec<_>>(), ["fuga", "src", "bin", "roto"]);
+        assert_eq!(leer_bytes(&p, "bin").unwrap(), [0, 1]);
+        assert!(leer_bytes(&p, "fuga/secreto").is_err() && leer_bytes(&p, "src").is_err());
+        let antes = huella(&p, "src/a.txt").unwrap();
+        std::fs::write(p.join("src/a.txt"), "hola!").unwrap();
+        assert_ne!(huella(&p, "src/a.txt").unwrap(), antes);
+        std::fs::write(p.join("x.PDF"), "").unwrap();
+        std::fs::write(p.join("x.desktop"), "").unwrap();
+        std::os::unix::fs::symlink("x.desktop", p.join("falso.pdf")).unwrap();
+        assert!(documento(&p, "x.PDF").is_ok());
+        for malo in ["x.desktop", "falso.pdf", "bin", "../x.pdf"] { assert!(documento(&p, malo).is_err(), "{malo}"); }
         std::fs::remove_dir_all(base).unwrap();
     }
 }

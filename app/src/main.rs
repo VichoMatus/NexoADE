@@ -125,6 +125,12 @@ fn carpeta(app: State<App>, id: Option<String>, proyecto: String, ruta: String) 
 #[tauri::command(async)]
 fn leer(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<String, String> { archivos::leer(&raiz(&app, id, proyecto), &ruta) }
 #[tauri::command(async)]
+fn huella(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<String, String> { archivos::huella(&raiz(&app, id, proyecto), &ruta) }
+#[tauri::command(async)]
+fn leer_bytes(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<tauri::ipc::Response, String> { archivos::leer_bytes(&raiz(&app, id, proyecto), &ruta).map(tauri::ipc::Response::new) }
+#[tauri::command(async)]
+fn abrir_fuera(app: State<App>, id: Option<String>, proyecto: String, ruta: String) -> Result<(), String> { archivos::abrir_fuera(&raiz(&app, id, proyecto), &ruta) }
+#[tauri::command(async)]
 fn terminal(app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> { archivos::terminal(&raiz(&app, id, proyecto)) }
 
 fn halladas(h: &AppHandle, proyecto: &str, elegidas: &BTreeMap<String, skills::Uso>) -> Vec<skills::Skill> {
@@ -202,7 +208,7 @@ fn main() {
             app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, terminal, skills_de, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, catalogo, agregar_servidor, quitar_servidor, carpeta, leer, huella, leer_bytes, abrir_fuera, terminal, skills_de, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
