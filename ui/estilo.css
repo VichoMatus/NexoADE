@@ -70,7 +70,8 @@ main.vacio #hilo{display:none}
 .msj header{display:flex;align-items:center;gap:8px;font-weight:500;margin-bottom:4px}
 .msj.alerta header{color:var(--c)}
 .msj.yo{display:flex;justify-content:flex-end}
-.msj.yo p{background:var(--activo);border-radius:16px;padding:9px 15px;max-width:min(85%,100% - 32px)}
+.burbuja{background:var(--activo);border-radius:16px;padding:9px 15px;min-width:0;max-width:min(85%,100% - 32px)}
+.burbuja>*+*{margin-top:8px}.burbuja>.vineta+.vineta{margin-top:4px}.burbuja>h3{font-size:15px}.burbuja .vineta p{min-width:0}.burbuja pre{background:#000}
 .msj.sistema{color:var(--tenue)}
 .msj.sistema.alerta{color:var(--c-coral)}
 code{font:12.5px var(--codigo);background:var(--activo);border-radius:4px;padding:1.5px 5px}
@@ -397,15 +398,15 @@ body:has(#pantalla:not([hidden])) :is(#ver-lado,#distribuir,#ver-panel){visibili
 .msj>.vineta{margin-top:5px}.msj>.vineta+p{margin-top:10px}.msj>.vineta p{min-width:0;flex:1}
 .msj hr,.plan hr,.notas hr{border:0;border-top:1px solid var(--linea);margin:16px 0;width:100%}
 .enlace{color:var(--c-azul)}
-.ficha{display:inline-flex!important;align-items:center;gap:4px;max-width:100%;vertical-align:bottom}
-.ficha .tipo{width:14px;height:14px;flex:none}
+.ficha{display:inline!important}
+.ficha .tipo{width:14px;height:14px;display:inline-block;vertical-align:-2px;margin-right:4px}
 .hallazgos{margin-top:8px}
 .hallazgos summary{cursor:pointer;color:var(--medio);width:fit-content}
 .hallazgos summary:hover{color:var(--texto)}
 .hallazgos .vineta{margin-top:9px}.hallazgos .vineta p{min-width:0;flex:1}
 button.enlace{display:inline;padding:0;border-radius:3px;text-align:left;overflow-wrap:anywhere}button.enlace:hover{background:none;text-decoration:underline}
 .sistema pre{max-height:260px;color:var(--medio)}
-.msj.yo p.corto{max-height:11.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
+.burbuja.corto{max-height:11.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
 .mas-texto{flex-basis:100%;text-align:right;color:var(--medio);font-size:13px;padding:4px 6px}.mas-texto:hover{background:none;color:var(--texto)}
 
 /* Imágenes */
@@ -492,7 +493,7 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .rama-pr{flex:0 1 auto!important;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #nuevo-pr form{display:grid;gap:14px}#nuevo-pr form>p{font-size:13.5px;overflow-wrap:anywhere}#nuevo-pr .acciones{margin:0}#nuevo-pr{overflow:auto}
 .tabla-chat{overflow-x:auto;margin:10px 0}.tabla-chat table{border-collapse:collapse;font-size:13.5px}
-.tabla-chat th,.tabla-chat td{padding:6px 14px 6px 0;border-bottom:1px solid var(--linea);text-align:left;vertical-align:top}.tabla-chat th{font-weight:500;color:var(--medio);white-space:nowrap}.tabla-chat tr:last-child td{border-bottom:0}
+.tabla-chat th,.tabla-chat td{padding:6px 14px 6px 0;border-bottom:1px solid var(--linea);text-align:left;vertical-align:top;overflow-wrap:anywhere;min-width:9ch}.tabla-chat th{font-weight:500;color:var(--medio);white-space:nowrap}.tabla-chat tr:last-child td{border-bottom:0}
 .titulo-pr .acciones{flex-wrap:wrap}.responder-pr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:13.5px}
 
 /* Entrada: las cuatro hebras del logo se dibujan y dan paso a la app */
@@ -531,3 +532,11 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 /* Permiso para leer otra carpeta */
 .permiso{display:grid;gap:8px;justify-items:start;margin-top:14px;border:1px solid var(--linea);border-radius:14px;padding:14px 16px;overflow-wrap:anywhere}
 .permiso strong{font-weight:500}.permiso>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}.permiso .tenue{font-size:13.5px}
+
+/* Tamaño de la app */
+#escala{position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:98;background:var(--activo);border-radius:10px;padding:7px 16px;font-variant-numeric:tabular-nums;pointer-events:none}
+.control-escala{display:flex;align-items:center;gap:8px;margin:10px 0 6px}
+.control-escala .borde{width:38px;height:36px;padding:0;font-size:17px}
+.cifra-escala{min-width:62px;text-align:center;font-variant-numeric:tabular-nums}
+/* En un chat angosto el código baja de línea en vez de esconderse a la derecha. */
+@container(max-width:640px){.msj pre{white-space:pre-wrap;overflow-wrap:anywhere}.tabla-chat th,.tabla-chat td{padding-right:10px;min-width:7ch}}

@@ -66,8 +66,8 @@ const desplegados=new Set;
 // De una revisión se lee el resumen; el detalle es para quien corrige y queda plegado. Las antiguas traían «ruta: problema» sin viñeta.
 function revision(t,k){t=t.replace(/^((?:[~.\w@+-]*\/)*[\w@.+-]+\.[A-Za-z]\w*(?::\d[\d,– -]*)?): /gm,'- `$1`: ');const i=t.search(/^- `/m);if(i<0)return documento(t);
   const n=t.match(/^- `/gm).length,d=h('details',{className:'hallazgos',open:desplegados.has(k),ontoggle:()=>d.open?desplegados.add(k):desplegados.delete(k)},h('summary',{},n===1?'Ver la observación':`Ver las ${n} observaciones`),...documento(t.slice(i)));return[...documento(t.slice(0,i)),d]}
-function plegable(t,k){const p=h('p',{},t);if(t.length<900&&t.split('\n').length<13)return[p];const b=h('button',{className:'mas-texto',onclick:()=>{desplegados.has(k)?desplegados.delete(k):desplegados.add(k);ver();if(!desplegados.has(k))p.scrollIntoView({block:'nearest'})}}),
-  ver=()=>{const ab=desplegados.has(k);p.className=ab?'':'corto';b.textContent=ab?'Ver menos':'Ver más';b.setAttribute('aria-expanded',ab)};ver();return[p,b]}
+function plegable(t,k){const p=h('div',{className:'burbuja'},documento(t));if(t.length<900&&t.split('\n').length<13)return[p];const b=h('button',{className:'mas-texto',onclick:()=>{desplegados.has(k)?desplegados.delete(k):desplegados.add(k);ver();if(!desplegados.has(k))p.scrollIntoView({block:'nearest'})}}),
+  ver=()=>{const ab=desplegados.has(k);p.className='burbuja'+(ab?'':' corto');b.textContent=ab?'Ver menos':'Ver más';b.setAttribute('aria-expanded',ab)};ver();return[p,b]}
 const fotos=new Map;
 function fotoDe(id,n){const k=id+'/'+n,i=h('img',{alt:'Imagen adjunta'}),b=h('button',{className:'foto',title:'Ver la imagen',onclick:()=>verFoto(i.src)},i);
   if(!fotos.has(k))fotos.set(k,invoke('imagen',{id,nombre:n}).then(d=>URL.createObjectURL(new Blob([d]))));fotos.get(k).then(u=>i.src=u,()=>{fotos.delete(k);b.replaceChildren('Imagen no disponible');b.disabled=true});return b}
@@ -82,3 +82,20 @@ function permiso(m,i){const desde=m.mensajes.findLastIndex(x=>x.rol==='yo'),con=
 function mensaje(m,s,i){const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
     if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'));
     return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,permiso(m,i),...(s.prs?.length?respuestasPr(m,i):[]))}
+
+/* Al escribir: las listas se sangran y siguen solas, y Ctrl+B y Ctrl+I marcan lo seleccionado */
+const PUNTO=/^([ \t]*)([-*•]|\d+[.)])([ \t]+)(.*)$/;
+// `enter` es para el celular, donde esa tecla baja de línea en vez de enviar.
+function ayudaAlEscribir(t,enter){const poner=(a,b,x)=>{t.setSelectionRange(a,b);if(!document.execCommand(x?'insertText':'delete',false,x)){t.setRangeText(x,a,b,'end');t.dispatchEvent(new Event('input'))}};
+  const linea=()=>{const a=t.selectionStart,i=t.value.lastIndexOf('\n',a-1)+1,j=t.value.indexOf('\n',a),f=j<0?t.value.length:j;return{a,i,f,m:t.value.slice(i,f).match(PUNTO)}};
+  const sigue=(sangria,p)=>/\d/.test(p)?sangria+(parseInt(p)+1)+p.at(-1)+' ':sangria+p+' ';
+  // El que sigue al último punto numerado con esa misma sangría.
+  const numero=(i,sangria)=>{for(const x of t.value.slice(0,i).split('\n').slice(0,-1).reverse()){const m=x.match(PUNTO);if(!m||m[1].length<sangria.length)break;if(m[1].length===sangria.length)return(parseInt(m[2])||0)+1}return 1};
+  t.addEventListener('keydown',e=>{if(e.isComposing||e.altKey)return;const s=t.selectionStart,f=t.selectionEnd,sel=t.value.slice(s,f);
+    if(e.ctrlKey){const marca={b:'**',i:'*'}[e.key.toLowerCase()];if(!marca||!sel.trim()||sel.includes('\n'))return;e.preventDefault();const con=sel.startsWith(marca)&&sel.endsWith(marca)&&sel.length>marca.length*2;const x=con?sel.slice(marca.length,-marca.length):marca+sel+marca;poner(s,f,x);t.setSelectionRange(s,s+x.length);return}
+    if(sel)return;const l=linea();
+    if(e.key===' '&&!l.m&&/^([-*•]|\d+[.)])$/.test(t.value.slice(l.i,s))){e.preventDefault();poner(l.i,s,'  '+t.value.slice(l.i,s)+' ');return}
+    if(!l.m)return;const[,sangria,punto,,resto]=l.m,inicio=l.i+l.m[0].length-resto.length;
+    if(e.key==='Enter'&&(e.shiftKey||enter)&&s>=inicio){e.preventDefault();resto.trim()?poner(s,s,'\n'+sigue(sangria,punto)):poner(l.i,l.f,'')}
+    else if(e.key==='Tab'){e.preventDefault();const nueva=e.shiftKey?sangria.replace(/(\t| {1,2})$/,''):sangria+'  ',p=/\d/.test(punto)?numero(l.i,nueva)+punto.at(-1):punto,antes=l.m[0].length-resto.length,x=nueva+p+' ';poner(l.i,l.i+antes,x);const y=Math.max(l.i+x.length,s+x.length-antes);t.setSelectionRange(y,y)}
+    else if(e.key==='Backspace'&&s===inicio){e.preventDefault();poner(l.i,s,'')}})}

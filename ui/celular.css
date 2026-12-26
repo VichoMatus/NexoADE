@@ -28,7 +28,7 @@ main{display:block;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain
 
 /* Conversación */
 #hilo{overflow:visible;padding:14px 20px 22px;gap:26px}
-.msj.yo p{font-size:16px;padding:10px 16px}
+.burbuja{font-size:16px;padding:10px 16px}
 .msj.yo>.copiar{display:none}
 .msj header .copiar{padding:10px;margin:-10px -10px -10px auto}
 .msj header .copiar svg{width:16px;height:16px}
@@ -73,3 +73,5 @@ a.enlace{color:var(--c-azul)}
 .permiso button{min-height:44px;padding:9px 16px}
 .bloque .copiar{opacity:1;padding:8px;top:2px;right:2px}
 .bloque pre{margin-right:0}
+.msj pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.tabla-chat th,.tabla-chat td{padding-right:10px;min-width:7ch}

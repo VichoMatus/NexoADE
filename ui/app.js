@@ -176,7 +176,7 @@ function configuracion(elegidos){if(!elegidos)previos=structuredClone(ajustes);c
   const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b),revisar=h('button',{type:'button',className:primera?'':'borde',disabled:revisando,onclick:()=>{buscarModelos();pinta()}},revisando?'Revisando':'Revisar de nuevo');
   const modelos=[h('p',{className:'tenue'},'NexoADE usa los programas que ya tienes instalados, con tu propia sesión. También puedes sumar modelos abiertos.'),h('ul',{className:'proveedores'},...(catalogo||[]).map(fila),revisando?h('li',{className:'tenue'},'Buscando modelos en tu equipo'):null),otroServidor(id=>{elegidos.add(id);pinta()})];
   pantalla(primera?null:{salir:()=>{ajustes={...previos,proveedores:ajustes.proveedores};salir()},sucia:()=>!igual(ajustes,previos)||!igual([...elegidos].sort(),[...ajustes.proveedores].sort())},h('h1',{},primera?'Conecta tus modelos':'Ajustes'),
-    ...(primera?modelos:[apartados('ajustes',[['Modelos',...modelos,h('div',{className:'acciones'},revisar)],['Sin tokens',relevos(elegidos)],['Actualizaciones',avisosVersion()]])]),
+    ...(primera?modelos:[apartados('ajustes',[['Modelos',...modelos,h('div',{className:'acciones'},revisar)],['Sin tokens',relevos(elegidos)],['Apariencia',apariencia()],['Actualizaciones',avisosVersion()]])]),
     h('div',{className:'acciones'},h('button',{className:'blanco',disabled:!util,onclick:intentar(async()=>{ajustes={...ajustes,configurado:true,proveedores:[...elegidos]};reasignar();ordenarRelevos();await guardarAjustes();await invoke('guardar_roles',{roles});document.body.classList.remove('primera');if(primera)inicio();else salir()})},primera?'Continuar':'Guardar'),
       primera?revisar:h('button',{onclick:cerrarPantalla},'Cancelar')),
     !revisando&&!util?h('p',{className:'nota'},'Conecta al menos uno para continuar.'):null)}
@@ -382,11 +382,12 @@ let enviando=false;
 $('componer').onsubmit=intentar(async e=>{e.preventDefault();const m=chat();if(m?.estado==='viva')return invoke('detener',{id:m.id});const p=proyecto,k=clave(),fs=adjuntos[k]||[],texto=$('texto').value.trim()||(fs.length?'Mira la imagen adjunta.':'');if(!texto||enviando)return;
   enviando=true;try{if(avisado!==texto){const x=await invoke('fuera',{id:m?.id??null,proyecto:p,texto});if(x.length&&clave()===k)return avisarFuera(x,texto)}$('fuera').hidden=true;clearTimeout(relojRoles);await invoke('guardar_roles',{roles});const id=await invoke('enviar',{id:m?.id??null,proyecto:p,texto,entrevista:m?m.entrevista:!!ideas[p],imagenes:fs.map(a=>a.nombre)});
     avisado='';fs.forEach(a=>URL.revokeObjectURL(a.url));delete adjuntos[k];delete borradores[k];delete ideas[p];if(clave()===k){$('texto').value='';irA(p,id)}else if(!m)abierto[p]??=id}finally{enviando=false}});
-$('texto').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(chat()?.estado!=='viva')$('componer').requestSubmit()}};
+ayudaAlEscribir($('texto'));
+$('texto').onkeydown=e=>{if(e.defaultPrevented)return;if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(chat()?.estado!=='viva')$('componer').requestSubmit()}};
 $('texto').oninput=()=>{medirTexto();if(!$('fuera').hidden){$('fuera').hidden=true;avisado=''}};
 $('abrir').onclick=()=>menuAbrir($('abrir'));$('ajustes').onclick=()=>enAjustes()?cerrarPantalla():configuracion();$('ajustes').append(icono('ajustes'));$('ver-lado').onclick=()=>alternar('chats');$('ver-panel').onclick=alternarApoyo;
 $('abrir').append(icono('mas'));$('ver-lado').append(icono('lado'));$('ver-panel').append(icono('panel'));
-document.addEventListener('keydown',e=>{if(!e.ctrlKey||e.altKey||$('dialogo').open||$('salida').open||$('nuevo-pr').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;
+document.addEventListener('keydown',e=>{if(e.defaultPrevented||!e.ctrlKey||e.altKey||$('dialogo').open||$('salida').open||$('nuevo-pr').open||!$('pantalla').hidden)return;const k=e.key.toLowerCase(),i=proyectos.indexOf(proyecto),n=proyectos.length;
   const f=k==='s'?intentar(()=>seVe('archivos')&&E.ed&&guardarEdicion(E.ed.clave)):k==='t'?abrir:k==='w'?()=>proyecto&&cerrar(proyecto):k==='n'?()=>proyecto&&irA(proyecto,null):k==='b'?()=>alternar('chats'):k==='j'?alternarApoyo:k==='e'?()=>alternar('archivos'):k==='tab'&&n?()=>irA(proyectos[(i+(e.shiftKey?n-1:1))%n]):/^[1-9]$/.test(k)&&proyectos[k-1]?()=>irA(proyectos[k-1]):null;
   if(f){e.preventDefault();f()}});
 

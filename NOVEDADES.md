@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.14.0
+
+- **Cambia el tamaño de la app:** achícala para ver más texto o agrándala para leer mejor, con Ctrl y +, Ctrl y −, o Ctrl y la rueda del mouse. También está en Ajustes, en «Apariencia».
+- **Formato al escribir:** empieza una línea con «1.» o «-» y la lista se ordena sola. Mayús y Enter agrega el punto siguiente, Tab lo deja dentro del anterior, y Ctrl+B o Ctrl+I ponen en negrita o cursiva lo seleccionado. Tus mensajes se muestran con ese formato.
+- **La rueda libre del mouse responde al instante:** antes, al girarla muy rápido, la página casi no avanzaba hasta que se detenía.
+- **Mejor lectura en pantallas verticales:** las tablas, el código y los nombres de archivo largos se acomodan al ancho del chat.
+
 ## 0.13.0
 
 - **NexoADE en tu celular:** toca el ícono del celular, escanea el código QR y sigue a tu equipo desde la misma red wifi. Puedes leer los chats, ver qué hace cada agente, escribirles y detenerlos. Parte desactivado y cada celular se autoriza en el computador.
