@@ -73,6 +73,8 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 ## Estructura
 
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
+- `ui/probar.js`: abrir la app del proyecto y revisar cómo se cierra.
+- `ui/avisos.js`: sonido y notificación al terminar.
 - `ui/escala.js`: tamaño de la app y movimiento de la rueda del mouse.
 - `ui/texto.js`: cómo se dibuja una conversación, compartido con el celular.
 - `ui/conexion.js`: código QR y permisos de los celulares. `ui/celular.*` es la página que abren y `app/src/celular.rs`, el servidor.

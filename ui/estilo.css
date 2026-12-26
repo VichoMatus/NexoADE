@@ -547,3 +547,9 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 /* Volver a lo último sin perder lo que se lee */
 #pie{position:relative}
 #al-final{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);background:var(--activo);border:1px solid var(--linea);border-radius:999px;padding:6px 15px;font-size:13.5px;white-space:nowrap;z-index:2}
+
+/* Avisos */
+.aviso-fila{display:flex;align-items:center;gap:14px}.aviso-fila .opcion{flex:1;min-width:0}
+.aviso-fila{gap:20px;margin-right:0}.aviso-fila>button{min-width:92px}
+.acciones-prueba{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.acciones-prueba .borde{color:var(--texto)}

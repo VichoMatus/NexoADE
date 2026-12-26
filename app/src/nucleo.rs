@@ -99,6 +99,8 @@ pub struct Proyecto {
     pub verificar: String,
     /// Comando que abre la app web y la dirección donde queda. Con ambos, el Probador la fotografía tras cada cambio.
     pub abrir: String, pub direccion: String,
+    /// Comando con que la persona abre la app para usarla ella misma, desde la copia del equipo.
+    pub probar: String,
     /// Las que hay en el equipo al enviar el mensaje.
     #[serde(skip)] pub halladas: Vec<Skill>,
 }
@@ -164,9 +166,12 @@ pub struct Pase { pub de: String, pub a: String, pub t: f64 }
 /// Un PR que el equipo revisó, y el commit que tenía en ese momento.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Revisado { pub numero: u64, pub cabeza: String }
+/// `marca` permite cerrar lo que la app dejó abierto.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Prueba { pub falla: bool, pub quedaron: usize, pub marca: String }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String>, /** Cuántos archivos de la persona siguen sin commit: el equipo espera que decida qué hacer con ellos. */ pub sin_commit: usize }
+pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String>, /** Cuántos archivos de la persona siguen sin commit: el equipo espera que decida qué hacer con ellos. */ pub sin_commit: usize, /** Cómo le fue a la app cuando la persona la probó. */ pub prueba: Option<Prueba> }
 
 /// Una ronda de la entrevista. Trae preguntas o, cuando ya está claro, un plan para aprobar.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -455,7 +460,7 @@ impl Corrida {
         extra.extend(fuera);
         let vacia = self.datos.join("consultor");
         let (dir, extra, imagenes) = if aislado { std::fs::create_dir_all(&vacia).map_err(|e| e.to_string())?; (vacia, vec![], vec![]) } else { (dir, extra, imagenes) };
-        let prompt = if aislado { prompt } else { format!("{}\nTienes acceso a la carpeta del proyecto.{acceso} Si necesitas un archivo de otro lugar, no digas que no existe ni busques cómo llegar a él: pide permiso. Si no puedes hacer bien el trabajo sin eso, explica en tu respuesta para qué lo necesitas y agrega al final una línea aparte con «Acceso: » y la ruta completa de la carpeta más específica que te sirva. La persona verá un botón para permitirlo, en solo lectura.\n\n{guia}{prompt}", m.proyecto.contexto()) };
+        let prompt = if aislado { format!("Trabajas dentro de NexoADE, una app de escritorio donde una persona dirige un equipo de agentes. Tú eres {} y solo ves la pregunta: no tienes acceso a su proyecto.\n\n{prompt}", rol.nombre) } else { format!("{}\n\n{}\nTienes acceso a la carpeta del proyecto.{acceso} Si necesitas un archivo de otro lugar, no digas que no existe ni busques cómo llegar a él: pide permiso. Si no puedes hacer bien el trabajo sin eso, explica en tu respuesta para qué lo necesitas y agrega al final una línea aparte con «Acceso: » y la ruta completa de la carpeta más específica que te sirva. La persona verá un botón para permitirlo, en solo lectura.\n\n{guia}{prompt}", contexto_app(&m, rol, &dir), m.proyecto.contexto()) };
         let r = self.motor.correr(Pedido { rol, prompt, dir: &dir, extra, imagenes, esquema, reanudar }, control,
             &|texto| self.cambiar(|m| m.acciones.push(Accion { t: m.t, rol: rol.id.clone(), texto })));
         self.cambiar(|m| {
@@ -990,6 +995,18 @@ impl Corrida {
         if !m.guardado || m.hay_cambios { return Err("Primero guarda los cambios en su rama.".into()); }
         Ok(m)
     }
+    /// Deja en el chat cómo le fue a la app que la persona abrió con «Probar».
+    pub fn anotar_prueba(&self, orden: &str, marca: &str, f: crate::lanzar::Fin) {
+        let mal = !f.detenida && f.codigo != Some(0);
+        let tiempo = if f.segundos < 90 { format!("{} s", f.segundos) } else { format!("{} min", f.segundos / 60) };
+        let cierre = if f.detenida { "La cerraste desde NexoADE.".into() } else { match f.codigo { Some(0) => "Se cerró sin errores.".into(), Some(c) => format!("Terminó con un error (código {c})."), None => "Se cerró de forma inesperada.".to_string() } };
+        let restos = if f.quedaron.is_empty() { "No quedaron procesos abiertos.".into() } else { format!("Quedaron abiertos: {}.", f.quedaron.iter().map(|(p, n)| format!("`{n}` ({p})")).collect::<Vec<_>>().join(", ")) };
+        let falla = mal || !f.quedaron.is_empty();
+        let salida = recorte_final(&f.salida, if falla { 6_000 } else { 1_500 });
+        let bloque = if salida.is_empty() { String::new() } else { format!("\n\nLo último que escribió:\n```\n{}\n```", salida.replace("```", "'''")) };
+        let prueba = Some(Prueba { falla, quedaron: f.quedaron.len(), marca: marca.into() });
+        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: format!("Probaste la app con `{orden}` durante {tiempo}. {cierre} {restos}{bloque}"), alerta: falla, prueba, ..Default::default() }));
+    }
     pub fn anotar_pr(&self, pr: u64) {
         let nuevo = self.cambiar(|m| { m.subido = true; m.pr.replace(pr) != Some(pr) });
         let rama = self.foto().rama;
@@ -1014,6 +1031,24 @@ impl Corrida {
     }
 }
 
+/// Qué es NexoADE y dónde está parado cada agente. Sin esto, culpan al entorno o mandan a la persona a hacer lo que la app ya hace.
+fn contexto_app(m: &Mision, rol: &Rol, dir: &Path) -> String {
+    let que = |t: Tipo| match t { Tipo::Director => "habla con la persona y delega", Tipo::Editor => "programa", Tipo::Junior => "programa cambios chicos", Tipo::Control => "revisa los cambios", Tipo::Consultor => "busca en internet", Tipo::Probador => "mira fotos de la app web", Tipo::Tutor => "explica lo hecho" };
+    let equipo = m.roles.iter().filter(|r| r.activo).map(|r| format!("{} ({})", r.nombre, que(r.tipo))).collect::<Vec<_>>().join(", ");
+    let en_copia = m.worktree.as_deref().is_some_and(|w| Path::new(w) == dir);
+    let lugar = if en_copia { format!("una copia de trabajo del proyecto, en la rama `{}`. El original de la persona está en {}: es normal que no lo toques", m.rama, m.repo) }
+        else if rol.tipo.edita() { "la carpeta del proyecto".into() }
+        else { "la carpeta de la persona, donde solo puedes leer. Quienes programan trabajan en una copia aparte, para no dañar la suya".into() };
+    let comprueba = match m.proyecto.verificar.trim() { "" => "puede correr un comando tras cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. Este proyecto aún no tiene uno: se activa en las opciones del proyecto, en «Revisión y fotos»".to_string(), v => format!("corre `{v}` tras cada cambio y devuelve el trabajo si falla") };
+    format!("Dónde estás: trabajas dentro de NexoADE {}, una app de escritorio donde una persona dirige un equipo de agentes desde un chat. Tú eres {}. Equipo activo: {equipo}. Estás en {}, {lugar}.\n\nLo que hace la app, para que nadie lo haga a mano:\n\
+- Comprobar: {comprueba}.\n\
+- Poner al día la copia: recibe sola los commits nuevos de la persona al empezar cada mensaje. Si ella tiene cambios sin commit, le ofrece guardarlos con un botón.\n\
+- «Probar»: abre la app real en la sesión de la persona, desde la copia, y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando.\n\
+- «Guardar en rama»: hace el commit. «Crear PR»: sube la rama a GitHub.\n\n\
+Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display())
+}
+
+fn recorte_final(t: &str, max: usize) -> &str { let mut i = t.len().saturating_sub(max); while !t.is_char_boundary(i) { i += 1; } &t[i..] }
 /// Los archivos con cambios sin commit de una carpeta, con su estado según Git.
 pub fn pendientes(repo: &Path) -> Result<Vec<(String, String)>, String> {
     let s = git(repo, &["status", "--porcelain", "-z", "-uall", "--no-renames"])?;
@@ -1027,7 +1062,7 @@ fn rama_previa(m: &Mision, head: &str) -> Option<String> {
 }
 
 fn prompt_director(m: &Mision, director: &str) -> String {
-    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.\n\nNi tú ni el equipo ejecutan comandos, pero no mandes a la persona a la terminal por lo que NexoADE ya resuelve. Si tiene cambios sin commit, delega igual: NexoADE le ofrecerá guardarlos con un botón antes de empezar. El trabajo terminado se guarda con «Guardar en rama» y se sube con «Crear PR». El equipo trabaja en una copia del proyecto, que recibe sola cada commit nuevo de la persona, y no necesita escribir en su carpeta.");
+    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.");
     p += &match (m.proyecto.verificar.trim(), prueba::sugerir(Path::new(&m.repo))) {
         ("", Some(s)) => format!(" Todavía nadie comprueba los cambios de este proyecto con un comando. NexoADE puede correr `{s}` después de cada uno y devolver el trabajo si falla: se activa en las opciones del proyecto, en «Revisión y fotos», o con el botón que aparece cuando el equipo termina."),
         ("", None) => " NexoADE puede correr un comando después de cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. La persona lo escribe en las opciones del proyecto, en «Revisión y fotos».".into(),

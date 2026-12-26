@@ -1,9 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod abierto;
 mod archivos;
+mod avisos;
 mod celular;
 mod fotos;
 mod github;
+mod lanzar;
 mod motor;
 mod nucleo;
 mod otros;
@@ -17,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -25,9 +28,11 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(default)]
 struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo>, /** Programas a los que ya se les propuso un relevo: si la persona lo quita, no vuelve solo. */ relevos_vistos: Vec<String> }
 
-struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize, celular: Arc<celular::Celular> }
+struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize, celular: Arc<celular::Celular>, probando: lanzar::Abiertas }
 
 impl App {
+    /// La app que se está probando usa la copia del equipo: no se puede quitar mientras siga abierta.
+    fn sin_probar(&self, id: &str) -> Result<(), String> { if self.probando.tiene(id) { Err("Primero cierra la app que estás probando.".into()) } else { Ok(()) } }
     fn buscar(&self, id: &str) -> Result<Arc<Corrida>, String> { self.misiones.lock().unwrap().get(id).cloned().ok_or_else(|| "Esa misión ya no existe.".into()) }
     /// El director lee la carpeta del proyecto: cambiarla a mitad de un mensaje le mezclaría dos versiones.
     fn quieto(&self, proyecto: &str) -> Result<(), String> {
@@ -285,11 +290,43 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
 #[tauri::command]
 fn detener(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.detener(); Ok(()) }
 #[tauri::command(async)]
-fn guardar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.guardar() }
+fn guardar(app: State<App>, id: String) -> Result<(), String> { app.sin_probar(&id)?; app.buscar(&id)?.guardar() }
 #[tauri::command(async)]
-fn descartar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.descartar() }
+fn descartar(app: State<App>, id: String) -> Result<(), String> { app.sin_probar(&id)?; app.buscar(&id)?.descartar() }
 #[tauri::command(async)]
 fn comando_sugerido(proyecto: String) -> Option<String> { prueba::sugerir(Path::new(&proyecto)) }
+/// Abre la app desde la copia del equipo. Lo que pase con ella queda en el chat.
+#[tauri::command(async)]
+fn probar(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<(), String> {
+    let c = app.buscar(&id)?;
+    let m = c.foto();
+    if m.estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
+    let dir = m.worktree.ok_or("Este chat no tiene cambios para probar.")?;
+    if app.probando.tiene(&id) { return Err("La app ya está abierta.".into()); }
+    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true }));
+    let marca = format!("{id}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
+    let r = app.probando.abrir(&id, &marca, &orden, Path::new(&dir), &app.datos.join(format!("prueba-{marca}.log")));
+    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": false }));
+    c.anotar_prueba(&orden, &marca, r?);
+    Ok(())
+}
+#[tauri::command]
+fn cerrar_prueba(app: State<App>, id: String) { app.probando.cerrar(&id); }
+#[tauri::command(async)]
+fn cerrar_restos(marca: String) { lanzar::cerrar_restos(&marca); }
+#[tauri::command(async)]
+fn prueba_sugerida(proyecto: String) -> Option<String> { lanzar::sugerir(Path::new(&proyecto)) }
+#[tauri::command(async)]
+fn sonar(app: State<App>, atencion: bool) -> Result<(), String> { avisos::sonar(&app.datos, atencion) }
+/// Al tocar la notificación, la ventana vuelve al frente con ese chat.
+#[tauri::command(async)]
+fn notificar(h: AppHandle, id: String, titulo: String, texto: String) -> Result<(), String> {
+    if avisos::notificar(&titulo, &texto)? {
+        for w in h.webview_windows().values() { let _ = w.unminimize(); let _ = w.show(); let _ = w.set_focus(); }
+        let _ = h.emit("abrir_chat", id);
+    }
+    Ok(())
+}
 #[tauri::command(async)]
 fn pendientes(app: State<App>, id: String) -> Result<Vec<(String, String)>, String> { nucleo::pendientes(Path::new(&app.buscar(&id)?.foto().repo)) }
 #[tauri::command(async)]
@@ -302,6 +339,7 @@ fn cambios(app: State<App>, id: String) -> Result<String, String> { app.buscar(&
 /// Borra el chat y su trabajo sin guardar. Las ramas guardadas quedan en el repositorio.
 #[tauri::command(async)]
 fn borrar(app: State<App>, id: String) -> Result<(), String> {
+    app.sin_probar(&id)?;
     let c = app.buscar(&id)?;
     if c.foto().estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
     c.descartar()?;
@@ -436,18 +474,19 @@ fn main() {
             }
             let h = app.handle().clone();
             let celular = celular::Celular::nuevo(&datos, Box::new(move || { let _ = h.emit("celular", ()); }));
-            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles), editados: AtomicUsize::new(0), celular });
+            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles), editados: AtomicUsize::new(0), celular, probando: Default::default() });
             Ok(())
         })
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
             // Sin esto, los agentes seguirían gastando con la app cerrada.
             github::cancelar();
+            app.state::<App>().probando.cerrar_todas();
             app.state::<App>().misiones.lock().unwrap().values().for_each(|c| c.detener());
         });
 }

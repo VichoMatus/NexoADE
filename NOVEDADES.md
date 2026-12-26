@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.16.0
+
+- **NexoADE te avisa cuando el equipo termina**, con un sonido propio. Suena distinto si algo espera por ti, como una pregunta, un permiso o un error.
+- **Notificación si estás en otra ventana:** tócala y vuelves directo a ese chat. Puedes probar o apagar los dos avisos en Ajustes, en «Avisos».
+- **Prueba la app sin salir de NexoADE:** el botón «Probar» la abre con los cambios del equipo, antes de guardarlos. Al cerrarla, el chat muestra sus errores y los procesos que quedaron abiertos, y puedes pedir que el equipo lo corrija con un clic.
+- **Los agentes saben dónde están:** conocen NexoADE, a sus compañeros y lo que la app hace sola, así que ya no culpan al entorno ni te mandan a la terminal.
+
 ## 0.15.0
 
 - **NexoADE compila y prueba por ti:** cuando el equipo termina, te ofrece correr las pruebas del proyecto, como `cargo test`, y dejarlas activas para cada cambio. Si fallan, el equipo recibe el error y lo corrige. Puedes cambiar el comando ahí mismo o en las opciones del proyecto, en «Revisión y fotos».

@@ -1,0 +1,11 @@
+// «Probar»: abre la app real desde la copia del equipo y deja en el chat cómo le fue.
+
+const probando=new Set;
+listen('probando',({payload:{id,si}})=>{si?probando.add(id):probando.delete(id);componer()});
+function botonProbar(m){if(!m.worktree)return null;if(probando.has(m.id))return h('button',{className:'azul',onclick:intentar(()=>invoke('cerrar_prueba',{id:m.id}))},'Cerrar la app');
+  return h('button',{title:'Abre la app con los cambios del equipo, antes de guardarlos',onclick:()=>probarApp(m)},'Probar')}
+async function probarApp(m){const p=m.repo,guardado=ajustes.proyectos[p]?.probar?.trim(),abrirla=intentar(orden=>invoke('probar',{id:m.id,orden}));if(guardado)return abrirla(guardado);
+  const d=$('salida'),orden=h('input',{className:'entrada','aria-label':'Comando para abrir la app',spellcheck:false,maxLength:500,placeholder:'cargo run'}),falla=h('p',{className:'peligro',role:'alert',hidden:true});
+  d.replaceChildren(h('h2',{id:'salida-titulo'},'¿Cómo se abre tu app?'),h('p',{className:'tenue'},'NexoADE la abrirá con los cambios del equipo. Úsala y ciérrala como siempre: en el chat quedarán sus errores y los procesos que no se hayan cerrado.'),orden,h('p',{className:'nota'},'Se abre en tu sesión y con tus permisos, igual que desde una terminal. Puedes cambiar el comando en las opciones del proyecto.'),falla,
+    h('div',{className:'acciones'},h('button',{type:'button',onclick:()=>d.close()},'Cancelar'),h('button',{type:'button',className:'blanco',onclick:async()=>{const v=orden.value.trim();if(!v)return orden.focus();try{ajustes.proyectos[p]={...base(),...ajustes.proyectos[p],probar:v};await guardarAjustes();d.close();abrirla(v)}catch(e){falla.textContent=String(e?.message||e);falla.hidden=false}}},'Abrir la app')));
+  d.showModal();orden.focus();const s=await invoke('prueba_sugerida',{proyecto:p}).catch(()=>null);if(s&&!orden.value)orden.value=s}

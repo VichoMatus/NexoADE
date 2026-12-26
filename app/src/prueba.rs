@@ -21,7 +21,7 @@ const PROPIOS: [&str; 5] = [".cargo/bin", ".bun/bin", ".deno/bin", "go/bin", ".l
 /// Carpetas donde cada programa guarda lo que descarga.
 const DESCARGAS: [(&str, &[&str]); 7] = [("cargo", &[".cargo/registry", ".cargo/git"]), ("npm", &[".npm"]), ("pnpm", &[".local/share/pnpm"]), ("bun", &[".bun/install/cache"]), ("go", &["go/pkg"]), ("gradle", &[".gradle"]), ("mvn", &[".m2"])];
 
-fn rutas(casa: &Path) -> Vec<PathBuf> {
+pub fn rutas(casa: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     for d in PROPIOS.iter().map(|d| casa.join(d)) { if d.is_dir() && !v.contains(&d) { v.push(d); } }
     v

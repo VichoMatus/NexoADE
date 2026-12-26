@@ -39,7 +39,7 @@ setInterval(()=>{if(abierto?.estado==='viva')for(const t of document.querySelect
 
 function componer(){const v=!!vista.id&&(abierto||chats.find(c=>c.id===vista.id))?.estado==='viva',b=$('enviar');if(v!==viva||!b.firstChild){viva=v;cambioBoton=Date.now();b.replaceChildren(icono(v?'parar':'subir'));b.setAttribute('aria-label',v?'Detener al equipo':'Enviar')}
   b.disabled=mandando||!v&&!$('texto').value.trim();$('texto').placeholder=v?'El equipo está trabajando':'Pregunta algo o pide un cambio';$('cambios').hidden=!vista.id||v||!abierto?.hay_cambios}
-function medir(){const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px'}
+function medir(){const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px';sigue.bajar()}
 ayudaAlEscribir($('texto'),true);
 $('texto').oninput=()=>{medir();componer()};
 $('componer').onsubmit=intentar(async e=>{e.preventDefault();if(mandando)return;

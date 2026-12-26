@@ -73,6 +73,10 @@ function fotoDe(id,n){const k=id+'/'+n,i=h('img',{alt:'Imagen adjunta'}),b=h('bu
   if(!fotos.has(k))fotos.set(k,invoke('imagen',{id,nombre:n}).then(d=>URL.createObjectURL(new Blob([d]))));fotos.get(k).then(u=>i.src=u,()=>{fotos.delete(k);b.replaceChildren('Imagen no disponible');b.disabled=true});return b}
 function verFoto(src){const d=h('div',{id:'foto',popover:'auto',onclick:()=>d.hidePopover(),ontoggle:e=>e.newState==='closed'&&d.remove()},h('img',{src,alt:'Imagen adjunta'}));document.body.append(d);d.showPopover()}
 
+// Si la app falló o dejó algo abierto al probarla, el equipo puede corregirlo con lo que quedó anotado.
+function trasProbar(m,s,i){const p=s.prueba;if(!p?.falla||i!==m.mensajes.length-1||m.estado==='viva')return null;
+  return h('div',{className:'acciones-prueba'},h('button',{type:'button',className:'blanco',onclick:intentar(()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:'Al probar la app pasó lo que anotó NexoADE. Encuentra la causa y corrígela.',entrevista:false,imagenes:[]}))},'Que el equipo lo corrija'),
+    p.quedaron&&typeof probando==='object'?h('button',{type:'button',className:'borde',onclick:e=>{e.target.disabled=true;invoke('cerrar_restos',{marca:p.marca}).then(()=>e.target.textContent='Procesos cerrados',x=>error(x))}},p.quedaron===1?'Cerrar ese proceso':'Cerrar esos procesos'):null)}
 // Lo que la persona tiene sin commit: guardarlo aquí mismo o seguir sin eso.
 const ESTADOS_GIT={'??':'Nuevo',A:'Nuevo',D:'Borrado'},DELICADO=/(^|\/)(\.env(\.(?!example|sample)[^/]*)?|id_[a-z0-9]+|[^/]*\.(pem|key|p12|keystore)|credentials[^/]*\.json)$/i;
 function sinCommit(m,s,i){if(!s.sin_commit||i!==m.mensajes.length-1||m.estado==='viva')return null;const k='commit'+m.id+i,lista=h('ul',{className:'pendientes'}),aviso=h('p',{className:'peligro',hidden:true}),titulo=h('input',{className:'entrada','aria-label':'Qué cambiaste',value:respuestas[k]??'Mis cambios antes del trabajo del equipo',oninput:e=>respuestas[k]=e.target.value});
@@ -87,7 +91,7 @@ function permiso(m,i){const desde=m.mensajes.findLastIndex(x=>x.rol==='yo'),con=
     h('div',{},h('button',{type:'button',className:'blanco',onclick:seguir(()=>e,async()=>{for(const carpeta of cs)await invoke('permitir_carpeta',{id:m.id,carpeta});await invoke('enviar',{id:m.id,proyecto:m.repo,texto:`Ya puedes leer ${lista}\nSigue con lo que te pedí.`,entrevista:m.entrevista,imagenes:[]})})},'Permitir y seguir'),
       h('button',{type:'button',className:'borde',onclick:seguir(()=>e,()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:`No te daré acceso a ${lista}\nSigue sin eso y dime qué cambia.`,entrevista:m.entrevista,imagenes:[]}))},'No permitir')));return e}
 function mensaje(m,s,i){const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
-    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'),sinCommit(m,s,i));
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'),sinCommit(m,s,i),trasProbar(m,s,i));
     return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,permiso(m,i),...(s.prs?.length?respuestasPr(m,i):[]))}
 
 /* Al escribir: las listas se sangran y siguen solas, y Ctrl+B y Ctrl+I marcan lo seleccionado */
@@ -126,6 +130,6 @@ function seguidor(e,alCambiar=()=>{}){let y=0;const falta=()=>e.scrollHeight-e.s
 function seguirChat(e){const b=h('button',{type:'button',id:'al-final',hidden:true,onclick:()=>s.ir()},'Ir a lo último'),s=seguidor(e,lejos=>{if(b.hidden===lejos)b.hidden=!lejos});$('pie').append(b);new ResizeObserver(s.bajar).observe(e);
   // Lo que llega más alto que la pantalla se lee desde el principio, no desde el final.
   s.poner=(m,nodos,otro)=>{s.mirar();const antes=otro?m.mensajes.length:s.cuantos,llegaron=m.mensajes.slice(antes);if(otro){$('hilo').replaceChildren();s.si=true}s.cuantos=m.mensajes.length;renovar($('hilo'),nodos);
-    if(llegaron.some(x=>x.rol==='yo'))return s.ir();if(!s.si)return s.bajar();
+    if(llegaron.some(x=>x.rol==='yo'||x.prueba))return s.ir();if(!s.si)return s.bajar();
     const ult=m.mensajes.at(-1),i=llegaron.length?antes:(ult?.leccion||ult?.entrevista)&&otro&&m.estado!=='viva'?m.mensajes.length-1:-1,u=i<0?null:$('hilo').children[i];
     if(u&&$('hilo').lastElementChild.getBoundingClientRect().bottom-u.getBoundingClientRect().top>e.clientHeight-40)s.quedar(e.scrollTop+u.getBoundingClientRect().top-e.getBoundingClientRect().top-16);else s.bajar()};return s}
