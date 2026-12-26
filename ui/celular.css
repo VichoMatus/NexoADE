@@ -1,0 +1,75 @@
+/* La página del celular. Se suma a estilo.css. */
+html{height:100dvh;-webkit-text-size-adjust:100%}
+body{height:100dvh;font-size:16px;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+button:hover{background:none}
+.blanco,.blanco:hover{background:var(--texto)}
+#cima{display:flex;align-items:center;gap:12px;flex:none;min-height:60px;padding:calc(env(safe-area-inset-top) + 8px) 20px 8px}
+#marca{width:28px;height:28px;flex:none}
+#rotulo{min-width:0;flex:1}
+#titulo{font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#donde{font-size:13px;color:var(--tenue);line-height:1.3}
+#volver{width:44px;height:44px;margin:0 -4px 0 -14px;display:grid;place-items:center}
+#volver svg{width:22px;height:22px}
+#corte{flex:none;padding:8px 20px;font-size:14px;color:var(--c-ambar)}
+main{display:block;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;container-type:normal}
+
+/* Chats */
+#inicio{padding:8px 20px 24px}
+.grupo+.grupo{margin-top:32px}
+.grupo h2{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--medio);margin-bottom:4px}
+.chat{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;min-height:52px;align-content:center;padding:11px 0;color:inherit;text-decoration:none;border-bottom:1px solid var(--linea)}
+.chat:last-child{border-bottom:0}
+.chat:active{opacity:.6}
+.chat .que{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat time{font-size:13px;color:var(--tenue)}
+.chat .como{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--c)}
+.vacio-cel{margin:26vh auto 0!important;text-align:center;color:var(--medio);font-size:20px;max-width:22ch!important;text-wrap:balance;overflow-wrap:anywhere}
+.vacio-cel strong{color:var(--texto);font-weight:500}
+
+/* Conversación */
+#hilo{overflow:visible;padding:14px 20px 22px;gap:26px}
+.msj.yo p{font-size:16px;padding:10px 16px}
+.msj.yo>.copiar{display:none}
+.msj header .copiar{padding:10px;margin:-10px -10px -10px auto}
+.msj header .copiar svg{width:16px;height:16px}
+.enlace{overflow-wrap:anywhere}
+a.enlace{color:var(--c-azul)}
+.opciones button,.quiz button,.entrevista .acciones button{min-height:44px;padding:9px 14px}
+.entrada{font-size:16px;min-height:44px}
+#obras{display:grid;gap:14px}#obras:empty{display:none}
+.obra summary{list-style:none;display:grid;grid-template-columns:auto auto 1fr;gap:1px 10px;align-items:center;min-height:44px}
+.obra summary::-webkit-details-marker{display:none}
+.obra strong{font-weight:500}
+.obra time{font-size:14px;color:var(--c);font-variant-numeric:tabular-nums}
+.obra .ultima{grid-column:2/-1;color:var(--medio);font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.obra[open] .ultima{display:none}
+.obra ol{list-style:none;margin:4px 0 0;padding:0 0 0 17px;display:grid;gap:6px;font-size:14.5px;color:var(--medio);overflow-wrap:anywhere}
+
+/* Abajo */
+#pie{max-width:none;flex:none;padding:8px 14px calc(env(safe-area-inset-bottom) + 12px)}
+#pie:has(#componer:focus-within){padding-bottom:10px}
+#nuevo{width:100%;min-height:50px;border-radius:25px;font-size:16px}
+#componer{display:flex;align-items:flex-end;gap:8px;border-radius:26px;padding:6px 6px 6px 18px}
+#componer textarea{flex:1;min-width:0;font-size:16px;line-height:1.4;padding:7px 0;max-height:34vh}
+#enviar,#enviar:hover{width:38px;height:38px;background:var(--texto)}
+#cambios{font-size:14px;color:var(--c-ambar);padding:0 8px 10px}
+#menu{inset:auto 0 0;margin:0;width:100%;max-width:none;border-width:1px 0 0;border-radius:22px 22px 0 0;padding:20px 14px calc(env(safe-area-inset-bottom) + 14px)}
+#menu::backdrop{background:#000a}
+#menu h2{font-size:17px;padding:0 8px 10px}
+#menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;text-align:left;padding:6px 8px}
+
+/* Entrar */
+#acceso{margin:auto;padding:0 32px 12vh;text-align:center;display:grid;gap:14px;max-width:420px}
+#acceso h2{font-size:24px;font-weight:400;text-wrap:balance}
+#acceso p{color:var(--medio)}#acceso .numero-cel{color:var(--texto)}
+
+/* El logo se dibuja al centro y ocupa su lugar en la cabecera */
+#entrada{animation-duration:1.75s}
+#entrada svg{animation:al-lugar .5s 1.15s cubic-bezier(.6,0,.2,1) forwards}
+#entrada strong{animation:nombre-entra 1.2s forwards}
+@keyframes al-lugar{to{left:20px;top:calc(env(safe-area-inset-top) + 16px);width:28px;height:28px;margin:0}}
+@keyframes nombre-entra{0%,45%{opacity:0;clip-path:inset(0 100% 0 0)}75%{opacity:1;clip-path:inset(0)}90%{opacity:1}to{opacity:0}}
+@media(prefers-reduced-motion:reduce){#entrada{display:none}}
+.permiso button{min-height:44px;padding:9px 16px}
+.bloque .copiar{opacity:1;padding:8px;top:2px;right:2px}
+.bloque pre{margin-right:0}

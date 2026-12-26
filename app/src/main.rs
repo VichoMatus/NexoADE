@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod abierto;
 mod archivos;
+mod celular;
 mod fotos;
 mod github;
 mod motor;
@@ -24,7 +25,7 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(default)]
 struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo>, /** Programas a los que ya se les propuso un relevo: si la persona lo quita, no vuelve solo. */ relevos_vistos: Vec<String> }
 
-struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize }
+struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize, celular: Arc<celular::Celular> }
 
 impl App {
     fn buscar(&self, id: &str) -> Result<Arc<Corrida>, String> { self.misiones.lock().unwrap().get(id).cloned().ok_or_else(|| "Esa misión ya no existe.".into()) }
@@ -46,6 +47,7 @@ fn aviso(app: AppHandle, datos: &Path) -> Aviso {
     Arc::new(move |m: &Mision| {
         if let Err(e) = escribir(&dir.join(format!("{}.json", m.id)), m) { eprintln!("No se pudo guardar la misión: {e}"); }
         let _ = app.emit("mision", m);
+        if let Some(a) = app.try_state::<App>() { a.celular.avisar(); }
     })
 }
 
@@ -295,9 +297,86 @@ fn borrar(app: State<App>, id: String) -> Result<(), String> {
     let m = c.foto();
     [m.sesion, m.sesion_director].iter().flatten().for_each(|s| abierto::olvidar(s));
     app.misiones.lock().unwrap().remove(&id);
+    app.celular.avisar();
     let _ = std::fs::remove_dir_all(nucleo::adjuntos(&app.datos, &m.id));
     std::fs::remove_file(app.datos.join("misiones").join(format!("{id}.json"))).map_err(|e| e.to_string())
 }
+
+/// Los proyectos que se pueden usar desde el celular: solo los que ya se abrieron en este computador.
+fn conocidos(app: &App) -> Vec<String> {
+    let mut p: Vec<String> = app.ajustes.lock().unwrap().proyectos.keys().cloned().collect();
+    p.extend(app.misiones.lock().unwrap().values().map(|c| c.foto().repo));
+    p.sort();
+    p.dedup();
+    p.retain(|p| Path::new(p).is_dir());
+    p
+}
+/// Comparte con el proyecto, solo para leer, una carpeta que un agente pidió en ese chat.
+fn permitir(h: &AppHandle, app: &App, id: &str, carpeta: &str) -> Result<(), String> {
+    let m = app.buscar(id)?.foto();
+    if !m.mensajes.iter().any(|x| x.acceso.iter().any(|a| a == carpeta)) { return Err("Nadie pidió esa carpeta en este chat.".into()); }
+    let d = archivos::compartible(carpeta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos)?.display().to_string();
+    let mut a = app.ajustes.lock().unwrap();
+    let mut nuevos = a.clone();
+    let p = nuevos.proyectos.entry(m.repo.clone()).or_default();
+    if !p.carpetas.contains(&d) { p.carpetas.push(d); }
+    let carpetas = p.carpetas.clone();
+    escribir(&app.datos.join("ajustes.json"), &nuevos).map_err(|e| e.to_string())?;
+    *a = nuevos;
+    drop(a);
+    let _ = h.emit("acceso", serde_json::json!({ "proyecto": m.repo, "carpetas": carpetas }));
+    Ok(())
+}
+#[tauri::command(async)]
+fn permitir_carpeta(h: AppHandle, app: State<App>, id: String, carpeta: String) -> Result<(), String> { permitir(&h, &app, &id, &carpeta) }
+
+/// Todo lo que un celular autorizado puede pedir. Lo que no está aquí, no se puede.
+fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<celular::Salida, String> {
+    use serde_json::json;
+    let app = h.state::<App>();
+    let texto = |k: &str| v[k].as_str().map(str::to_string);
+    let id = || texto("id").ok_or_else(|| "Falta el chat.".to_string());
+    match orden {
+        "estado" => {
+            let fotos: Vec<Mision> = app.misiones.lock().unwrap().values().map(|c| c.foto()).collect();
+            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty()), "actualizada": m.actualizada,
+                "vivos": m.notas.iter().filter(|n| n.fin.is_none()).filter_map(|n| m.roles.iter().find(|r| r.id == n.rol)).map(|r| json!({ "nombre": r.nombre, "color": r.color })).collect::<Vec<_>>() })).collect();
+            let abierto = texto("abierto").and_then(|i| fotos.into_iter().find(|m| m.id == i)).map(|mut m| {
+                let sobran = m.acciones.len().saturating_sub(80);
+                m.acciones.drain(..sobran);
+                (m.sesion, m.sesion_director, m.worktree) = (None, None, None);
+                m
+            });
+            Ok(celular::Salida::Json(json!({ "chats": chats, "proyectos": conocidos(&app), "abierto": abierto })))
+        }
+        "enviar" => {
+            // En un chat que ya existe manda su propio proyecto, no el que diga el celular.
+            let id = texto("id");
+            let proyecto = match &id { Some(i) => app.buscar(i)?.foto().repo, None => texto("proyecto").filter(|p| conocidos(&app).contains(p)).ok_or("Ese proyecto no está abierto en tu computador.")? };
+            let texto = texto("texto").filter(|t| !t.trim().is_empty()).ok_or("Escribe un mensaje.")?;
+            enviar(h.clone(), h.state(), id, proyecto, texto, v["entrevista"] == true, vec![]).map(|i| celular::Salida::Json(json!(i)))
+        }
+        "permitir_carpeta" => permitir(h, &app, &id()?, &texto("carpeta").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
+        "detener" => { app.buscar(&id()?)?.detener(); Ok(celular::Salida::Json(json!(true))) }
+        "imagen" => {
+            let id = app.buscar(&id()?)?.foto().id;
+            std::fs::read(nucleo::adjuntos(&app.datos, &id).join(simple(&texto("nombre").unwrap_or_default())?)).map(celular::Salida::Bytes).map_err(|_| "La imagen ya no existe.".into())
+        }
+        _ => Err("Eso solo se puede hacer en el computador.".into()),
+    }
+}
+#[tauri::command(async)]
+fn celular_estado(app: State<App>) -> serde_json::Value { app.celular.estado() }
+#[tauri::command(async)]
+fn celular_encender(h: AppHandle, app: State<App>) -> Result<(), String> { let g = h.clone(); app.celular.encender(Arc::new(move |o, v| desde_celular(&g, o, v))) }
+#[tauri::command(async)]
+fn celular_apagar(app: State<App>) { app.celular.apagar() }
+#[tauri::command(async)]
+fn celular_codigo(app: State<App>) -> Result<String, String> { app.celular.codigo() }
+#[tauri::command(async)]
+fn celular_responder(app: State<App>, si: bool) { app.celular.responder(si) }
+#[tauri::command(async)]
+fn celular_quitar(app: State<App>, id: String) -> Result<(), String> { app.celular.quitar(&id) }
 
 fn main() {
     // El instalador y las actualizaciones lo usan para comprobar que el programa abre en este sistema.
@@ -341,13 +420,15 @@ fn main() {
                     misiones.insert(m.id.clone(), Corrida::cargar(m, &datos, Arc::new(motor::Agentes), aviso(app.handle().clone(), &datos)));
                 }
             }
-            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles), editados: AtomicUsize::new(0) });
+            let h = app.handle().clone();
+            let celular = celular::Celular::nuevo(&datos, Box::new(move || { let _ = h.emit("celular", ()); }));
+            app.manage(App { ajustes: Mutex::new(ajustes), datos, misiones: Mutex::new(misiones), roles: Mutex::new(roles), editados: AtomicUsize::new(0), celular });
             Ok(())
         })
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

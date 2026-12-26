@@ -71,6 +71,8 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 ## Estructura
 
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
+- `ui/texto.js`: cómo se dibuja una conversación, compartido con el celular.
+- `ui/conexion.js`: código QR y permisos de los celulares. `ui/celular.*` es la página que abren y `app/src/celular.rs`, el servidor.
 - `ui/github.js`: panel de PRs y creación de uno desde un chat.
 - `ui/editor.js`: editor de texto y colores por lenguaje.
 - `ui/tipos.js`: íconos por tipo de archivo y de carpeta.

@@ -1,0 +1,84 @@
+// Cómo se dibuja una conversación. Lo comparten la app y la página del celular.
+// Cada una define aparte: enlace, respuestasPr, intentar, chat y respuestas.
+const COLORES=['verde','lila','ambar','azul','coral','cian'],ESFUERZOS={none:'Sin razonar',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',ultra:'Ultra',on:'Razonando'};
+const nombreDe=r=>r.split('/').filter(Boolean).pop()||r;
+const colorDe=r=>COLORES[[...r].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%COLORES.length];
+const siglas=r=>{const n=nombreDe(r),p=n.match(/[A-ZÁÉÍÓÚÑ]?[a-záéíóúñ0-9]+|[A-ZÁÉÍÓÚÑ]+/g)||[n];return(p.length>1?p[0][0]+p[1][0]:n.slice(0,2)).toUpperCase()};
+const reloj=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+function hace(ms){const m=(Date.now()-ms)/60000;return m<1?'ahora':m<60?Math.floor(m)+' min':m<1440?Math.floor(m/60)+' h':Math.floor(m/1440)+' d'}
+const ahora=m=>m.estado==='viva'?m.t+(performance.now()-m.recibida)/1000:m.t;
+const rolDe=(m,id)=>m.roles.find(r=>r.id===id);
+const vivas=m=>m.notas.filter(n=>n.fin==null);
+
+// Markdown mínimo, siempre como texto y nunca como HTML.
+const MARCAS=/`([^`\n]+)`|\*\*((?:[^*\n]|\*(?!\*))+)\*\*|(?<![\w*])\*(?![\s*])([^*\n]*[^*\s])\*(?![\w*])|!?\[([^\[\]\n]+)\]\(<?((?:[^()\n<>]|\([^()\n]*\))+)>?\)/g;
+function linea(t){const r=[];let i=0;for(const m of t.matchAll(MARCAS)){r.push(t.slice(i,m.index),m[1]!=null?enCodigo(m[1]):m[2]!=null?h('strong',{},linea(m[2])):m[3]!=null?h('em',{},linea(m[3])):enlace(m[4],m[5]));i=m.index+m[0].length}r.push(t.slice(i));return r.filter(x=>x!=='')}
+// Una ruta larga se muestra solo con su nombre, su línea y su ícono. Completa, al pasar el mouse.
+const RUTA=/^((?:[~.\w@+-]*\/)*[\w@.+-]+\.[A-Za-z]\w{0,11})((?::\d[\d,:– -]*)?)$/;
+function enCodigo(t){const m=t.match(RUTA);if(!m||!m[1].includes('/')&&!m[2])return h('code',{},t);const e=enlace(m[1].split('/').pop()+m[2],m[1]);e.title=t;return e}
+
+// El mensaje como lo escribió el agente, en Markdown, con lo que se ve aparte del texto.
+function textoDe(s){const l=s.leccion,e=s.entrevista,sin=x=>x.filter(Boolean).join('\n\n');
+  if(l)return sin(['# '+l.titulo,l.resumen,...l.pasos.map(p=>`**${p.agente}:** ${p.que} ${p.porque}`),...l.codigo.map(c=>`${c.archivo}\n\`\`\`\n${c.codigo}\n\`\`\`\n${c.explicacion}`),...l.conceptos.map(c=>`**${c.nombre}:** ${c.explicacion}`)]);
+  return e?sin([s.texto,e.plan||e.preguntas.map((q,i)=>`${i+1}. ${q.pregunta}`).join('\n')]):s.texto}
+
+/* Entrevista sobre una idea */
+const TEMAS=['problema','usuarios','alcance','pantallas','datos','tecnología','límites','riesgos'];
+const mandar=(m,texto,entrevista)=>intentar(()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto,entrevista,imagenes:[]}))();
+function entrevista(m,e,i){const activa=i===m.mensajes.length-1&&m.estado!=='viva',k=m.id+'/'+i,rs=respuestas[k]??=e.preguntas.map(()=>({ops:[],texto:''}));
+  const dicho=r=>[...r.ops,r.texto.trim()].filter(Boolean).join('. ');
+  const temas=h('ul',{className:'temas','aria-label':'Temas de la idea'},...TEMAS.map(t=>{const ok=e.claros.includes(t)||!!e.plan;return h('li',{className:ok?'claro':'',title:ok?'Ya está claro':'Falta aclararlo'},ok?icono('ok'):null,t)}));
+  if(e.plan)return h('div',{className:'entrevista'},temas,h('div',{className:'plan'},documento(e.plan)),activa?h('div',{className:'acciones'},h('button',{className:'blanco',onclick:()=>mandar(m,'Me gusta el plan. Construye la primera etapa.',false)},'Construir la primera etapa'),h('span',{className:'nota'},'O escribe abajo qué cambiarías.')):null);
+  if(!activa)return h('div',{className:'entrevista'},temas,h('ol',{className:'preguntas'},...e.preguntas.map(q=>h('li',{},h('strong',{},linea(q.pregunta))))));
+  const enviar=h('button',{type:'submit',className:'blanco'},'Enviar respuestas'),revisar=()=>enviar.disabled=!rs.some(dicho);revisar();
+  return h('form',{className:'entrevista',onsubmit:ev=>{ev.preventDefault();mandar(m,e.preguntas.map((q,j)=>`${q.pregunta}\n${dicho(rs[j])||'No lo sé, propón tú.'}`).join('\n\n'),true)}},temas,
+    h('ol',{className:'preguntas'},...e.preguntas.map((q,j)=>h('li',{},h('strong',{},linea(q.pregunta)),h('p',{className:'tenue'},linea(q.porque)),
+      q.opciones.length?h('div',{className:'opciones'},...q.opciones.map(o=>h('button',{type:'button','aria-pressed':rs[j].ops.includes(o),onclick:ev=>{const x=rs[j].ops,y=x.indexOf(o);y<0?x.push(o):x.splice(y,1);ev.currentTarget.setAttribute('aria-pressed',y<0);revisar()}},o))):null,
+      h('input',{className:'entrada',value:rs[j].texto,placeholder:q.opciones.length?'Otra respuesta o más detalles':'Tu respuesta','aria-label':'Respuesta a: '+q.pregunta,oninput:ev=>{rs[j].texto=ev.target.value;revisar()}})))),
+    h('div',{className:'acciones'},enviar,h('button',{type:'button',onclick:()=>mandar(m,'Avanza con lo que sabes y muéstrame el plan. Decide tú lo que falte.',true)},'Ir directo al plan')))}
+// Tablas de Markdown. Lo que venga pegado antes o después sigue siendo texto.
+const celdas=l=>{const r=[''];let cod=false;for(let i=0,t=l.trim().replace(/^\|/,'').replace(/(?<!\\)\|$/,'');i<t.length;i++){if(t[i]==='\\'&&t[i+1]==='|'){r[r.length-1]+='|';i++}else if(t[i]==='|'&&!cod)r.push('');else{if(t[i]==='`')cod=!cod;r[r.length-1]+=t[i]}}return r.map(x=>x.trim())};
+function tablaTexto(l){const ls=l.split('\n'),i=ls.findIndex((x,j)=>j&&ls[j-1].includes('|')&&/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(x)&&celdas(x).length===celdas(ls[j-1]).length&&x.includes('|'));if(i<1)return null;
+  let f=i+1;while(f<ls.length&&ls[f].includes('|'))f++;const lado=celdas(ls[i]).map(c=>/^-+:$/.test(c)?'text-align:right':/^:-+:$/.test(c)?'text-align:center':''),fila=(x,t)=>{const c=celdas(x);return h('tr',{},...lado.map((s,j)=>h(t,{style:s},...linea(c[j]||''))))};
+  return[...documento(ls.slice(0,i-1).join('\n')),h('div',{className:'tabla-chat'},h('table',{},h('thead',{},fila(ls[i-1],'th')),h('tbody',{},...ls.slice(i+1,f).map(x=>fila(x,'td'))))),...documento(ls.slice(f).join('\n'))]}
+const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[bloque(b.trimEnd())]:b.split(/\n[ \t]*\n|\n(?=[ \t]*(?:#{1,6}\s|[-*]\s|\d+[.)]\s|-{3,}[ \t]*(?:\n|$)))|(?<=^[ \t]*(?:#{1,6}\s.*|-{3,}[ \t]*))\n/m).filter(l=>l.trim()).flatMap(l=>{const tb=tablaTexto(l);if(tb)return tb;const c=l.match(/^\s*#{1,6}\s+([\s\S]*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+([\s\S]*)/);
+  return /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)?h('hr'):c?h('h3',{},linea(c[1])):v?h('div',{className:'vineta',style:`margin-left:${Math.min(v[1].length,6)*8}px`},h('span',{},/\d/.test(v[2])?v[2]:'•'),h('p',{},linea(v[3].replace(/\n\s+/g,'\n')))):h('p',{},linea(l.trim()))}));
+
+/* Explicaciones del Tutor */
+function leccion(l,k){const q=l.pregunta,marcar=()=>{const n=respuestas[k];op.forEach((b,i)=>{b.disabled=n!=null;b.className=n==null?'':i===q.correcta?'bien':i===n?'mal':''});nota.hidden=n==null;nota.replaceChildren(h('strong',{},n===q.correcta?'Correcto. ':'No era esa. '),...linea(q.explicacion))};
+  const nota=h('p',{role:'status'}),op=q.opciones.map((o,i)=>h('button',{type:'button',onclick:()=>{respuestas[k]=i;marcar()}},...linea(o)));marcar();
+  return h('div',{className:'leccion'},h('h2',{},l.titulo),documento(l.resumen),l.diagrama.nodos.length?diagrama(l.diagrama):null,
+    l.pasos.length?[h('h3',{},'Qué hizo cada agente'),h('ul',{className:'pasos'},...l.pasos.map(p=>{const r=roles.find(r=>r.nombre===p.agente);return h('li',{c:r?.color||'cian'},h('span',{className:'punto'}),h('div',{},h('strong',{},p.agente),h('p',{},...linea(p.que)),h('p',{className:'tenue'},...linea(p.porque))))}))]:null,
+    l.codigo.length?[h('h3',{},'El código clave'),...l.codigo.map(c=>h('figure',{},h('figcaption',{},c.archivo),bloque(c.codigo),h('p',{},...linea(c.explicacion))))]:null,
+    l.conceptos.length?[h('h3',{},'Para llevarte'),h('dl',{},...l.conceptos.flatMap(c=>[h('dt',{},...linea(c.nombre)),h('dd',{},...linea(c.explicacion))]))]:null,
+    op.length?[h('h3',{},'¿Quedó claro?'),h('p',{},...linea(q.enunciado)),h('div',{className:'quiz'},...op),nota]:null)}
+function s(tag,props,...hijos){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);e.append(...hijos);return e}
+// Una columna en orden: las flechas al siguiente paso bajan y las demás rodean por la derecha.
+function diagrama(d){const limpio=(t,n)=>{t=t.replaceAll('`','');return t.length>n?t.slice(0,n-1)+'…':t},N=d.nodos.map(n=>({...n,t:limpio(n.texto,42)})),pos=new Map(N.map((n,i)=>[n.id,i])),A=Math.max(150,...N.map(n=>n.t.length*7.4+32)),H=38,G=36,y=i=>2+i*(H+G),out=[];let W=A+4,carril=0;const usados=new Set,letreros=[];
+  for(const f of d.flechas){const a=pos.get(f.de),b=pos.get(f.a),t=limpio(f.texto,30);if(a==null||b==null)continue;
+    if(b===a+1&&!usados.has(a)){usados.add(a);const x=A/2,y1=y(a)+H,y2=y(b);out.push(s('path',{class:'fl',d:`M${x} ${y1+3}V${y2-3}M${x-4} ${y2-8}L${x} ${y2-3}L${x+4} ${y2-8}`}));if(t){out.push(s('text',{class:'et',x:x+12,y:(y1+y2)/2+4},t));W=Math.max(W,x+16+t.length*6.8)}}
+    else{const k=34+carril++*20,y1=y(a)+H/2+5,y2=y(b)+H/2-5,x=A+5;out.push(s('path',{class:'fl',d:`M${x} ${y1}C${x+k} ${y1} ${x+k} ${y2} ${x} ${y2}M${x+5} ${y2-5}L${x} ${y2}L${x+6} ${y2+4}`}));let ly=(y1+y2)/2+4;while(letreros.some(z=>Math.abs(z-ly)<16))ly+=16;letreros.push(ly);if(t){const lx=x+k*.75+8;out.push(s('text',{class:'et',x:lx,y:ly},t));W=Math.max(W,lx+t.length*6.8+4)}else W=Math.max(W,x+k)}}
+  const alto=Math.max(y(N.length-1)+H+2,...letreros.map(z=>z+6)),txt=N.map(n=>n.t).join(', luego ');
+  return h('figure',{className:'diagrama'},s('svg',{viewBox:`0 0 ${W} ${alto}`,style:`width:${W}px`,role:'img','aria-label':'Diagrama: '+txt},...N.map((n,i)=>s('g',{class:n.cambio?'nodo cambio':'nodo'},s('rect',{x:2,y:y(i),width:A,height:H,rx:9}),s('text',{x:A/2+2,y:y(i)+H/2+4.5,'text-anchor':'middle'},n.t))),...out),N.some(n=>n.cambio)?h('figcaption',{},h('span',{className:'muestra'}),'Lo que cambió ahora'):null)}
+
+// Un registro pegado no debe ocupar todo el chat.
+const desplegados=new Set;
+// De una revisión se lee el resumen; el detalle es para quien corrige y queda plegado. Las antiguas traían «ruta: problema» sin viñeta.
+function revision(t,k){t=t.replace(/^((?:[~.\w@+-]*\/)*[\w@.+-]+\.[A-Za-z]\w*(?::\d[\d,– -]*)?): /gm,'- `$1`: ');const i=t.search(/^- `/m);if(i<0)return documento(t);
+  const n=t.match(/^- `/gm).length,d=h('details',{className:'hallazgos',open:desplegados.has(k),ontoggle:()=>d.open?desplegados.add(k):desplegados.delete(k)},h('summary',{},n===1?'Ver la observación':`Ver las ${n} observaciones`),...documento(t.slice(i)));return[...documento(t.slice(0,i)),d]}
+function plegable(t,k){const p=h('p',{},t);if(t.length<900&&t.split('\n').length<13)return[p];const b=h('button',{className:'mas-texto',onclick:()=>{desplegados.has(k)?desplegados.delete(k):desplegados.add(k);ver();if(!desplegados.has(k))p.scrollIntoView({block:'nearest'})}}),
+  ver=()=>{const ab=desplegados.has(k);p.className=ab?'':'corto';b.textContent=ab?'Ver menos':'Ver más';b.setAttribute('aria-expanded',ab)};ver();return[p,b]}
+const fotos=new Map;
+function fotoDe(id,n){const k=id+'/'+n,i=h('img',{alt:'Imagen adjunta'}),b=h('button',{className:'foto',title:'Ver la imagen',onclick:()=>verFoto(i.src)},i);
+  if(!fotos.has(k))fotos.set(k,invoke('imagen',{id,nombre:n}).then(d=>URL.createObjectURL(new Blob([d]))));fotos.get(k).then(u=>i.src=u,()=>{fotos.delete(k);b.replaceChildren('Imagen no disponible');b.disabled=true});return b}
+function verFoto(src){const d=h('div',{id:'foto',popover:'auto',onclick:()=>d.hidePopover(),ontoggle:e=>e.newState==='closed'&&d.remove()},h('img',{src,alt:'Imagen adjunta'}));document.body.append(d);d.showPopover()}
+
+// Las carpetas que el equipo pidió desde tu último mensaje, juntas al final de lo que dijo.
+function permiso(m,i){const desde=m.mensajes.findLastIndex(x=>x.rol==='yo'),con=x=>x.acceso?.length;if(!con(m.mensajes[i])||i!==m.mensajes.findLastIndex(con)||i<desde||m.estado==='viva')return null;
+  const cs=[...new Set(m.mensajes.slice(desde).flatMap(x=>x.acceso||[]))],una=cs.length===1,lista=cs.join(', '),seguir=(b,f)=>intentar(async()=>{const bs=b().querySelectorAll('button');bs.forEach(x=>x.disabled=true);try{await f()}finally{bs.forEach(x=>x.disabled=false)}});
+  const e=h('div',{className:'permiso',role:'group','aria-label':'Permiso para leer otra carpeta'},h('strong',{},una?'¿Dejas que el equipo lea esta carpeta?':'¿Dejas que el equipo lea estas carpetas?'),...cs.map(c=>h('code',{},c)),h('p',{className:'tenue'},'Está fuera del proyecto. Podrá leer todo lo que contiene, pero no cambiarlo. Puedes quitar el acceso en las opciones del proyecto.'),
+    h('div',{},h('button',{type:'button',className:'blanco',onclick:seguir(()=>e,async()=>{for(const carpeta of cs)await invoke('permitir_carpeta',{id:m.id,carpeta});await invoke('enviar',{id:m.id,proyecto:m.repo,texto:`Ya puedes leer ${lista}\nSigue con lo que te pedí.`,entrevista:m.entrevista,imagenes:[]})})},'Permitir y seguir'),
+      h('button',{type:'button',className:'borde',onclick:seguir(()=>e,()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:`No te daré acceso a ${lista}\nSigue sin eso y dime qué cambia.`,entrevista:m.entrevista,imagenes:[]}))},'No permitir')));return e}
+function mensaje(m,s,i){const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'));
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,permiso(m,i),...(s.prs?.length?respuestasPr(m,i):[]))}

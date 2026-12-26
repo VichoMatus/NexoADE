@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
+<title>NexoADE</title>
+<link rel="icon" href="icono.png">
+<link rel="apple-touch-icon" href="icono.png">
+<link rel="stylesheet" href="estilo.css">
+<link rel="stylesheet" href="celular.css">
+</head>
+<body>
+<div id="entrada" aria-hidden="true"><svg class="logo" viewBox="192 192 640 640"><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(90 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(180 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(270 512 512)"/></svg><strong>NexoADE</strong></div>
+<header id="cima">
+  <button id="volver" class="icono" aria-label="Volver a los chats" hidden></button>
+  <div id="marca" aria-hidden="true"><svg class="logo" viewBox="192 192 640 640"><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(90 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(180 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(270 512 512)"/></svg></div>
+  <div id="rotulo"><h1 id="titulo">NexoADE</h1><p id="donde" hidden></p></div>
+</header>
+<p id="corte" role="status" hidden></p>
+<section id="acceso" hidden></section>
+<main id="inicio" hidden></main>
+<main id="charla" hidden><section id="hilo" aria-label="Conversación"></section></main>
+<footer id="pie" hidden>
+  <p id="error" role="alert" hidden></p>
+  <p id="cambios" hidden>El equipo dejó cambios. Revísalos y guárdalos en el computador.</p>
+  <button id="nuevo" class="blanco" hidden>Chat nuevo</button>
+  <form id="componer" hidden><textarea id="texto" rows="1" aria-label="Mensaje" placeholder="Pregunta algo o pide un cambio"></textarea><button id="enviar"></button></form>
+</footer>
+<div id="menu" popover></div>
+<script src="puente.js"></script>
+<script src="base.js"></script>
+<script src="texto.js"></script>
+<script src="celular.js"></script>
+</body>
+</html>

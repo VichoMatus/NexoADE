@@ -494,3 +494,40 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .tabla-chat{overflow-x:auto;margin:10px 0}.tabla-chat table{border-collapse:collapse;font-size:13.5px}
 .tabla-chat th,.tabla-chat td{padding:6px 14px 6px 0;border-bottom:1px solid var(--linea);text-align:left;vertical-align:top}.tabla-chat th{font-weight:500;color:var(--medio);white-space:nowrap}.tabla-chat tr:last-child td{border-bottom:0}
 .titulo-pr .acciones{flex-wrap:wrap}.responder-pr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:13.5px}
+
+/* Entrada: las cuatro hebras del logo se dibujan y dan paso a la app */
+.logo{width:100%;height:100%;stroke-width:82;stroke-linecap:butt;stroke-linejoin:miter;overflow:visible}
+#entrada{position:fixed;inset:0;z-index:99;background:var(--fondo);pointer-events:none;animation:entrada-sale 1.15s forwards}
+#entrada svg{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px}
+#entrada path{stroke-dasharray:1.01;stroke-dashoffset:1.01;animation:hebra .62s cubic-bezier(.65,0,.2,1) forwards}
+#entrada path:nth-child(2){animation-delay:.08s}#entrada path:nth-child(3){animation-delay:.16s}#entrada path:nth-child(4){animation-delay:.24s}
+#entrada strong{position:absolute;left:0;right:0;top:calc(50% + 62px);text-align:center;font-size:20px;font-weight:500}
+@keyframes hebra{to{stroke-dashoffset:0}}
+@keyframes entrada-sale{0%,82%{opacity:1;visibility:visible}to{opacity:0;visibility:hidden}}
+#marca path{stroke-dasharray:1.01}
+#marca.late path{animation:recorre 2.4s ease-in-out infinite}
+#marca.late path:nth-child(2){animation-delay:.15s}#marca.late path:nth-child(3){animation-delay:.3s}#marca.late path:nth-child(4){animation-delay:.45s}
+@keyframes recorre{0%{stroke-dashoffset:1.01}40%,60%{stroke-dashoffset:0}to{stroke-dashoffset:-1.01}}
+@media(prefers-reduced-motion:reduce){#entrada{display:none}#marca.late path{animation:none}}
+
+/* Conectar un celular */
+#ver-celular.activo{color:var(--c-verde)}
+#celular{width:min(440px,92vw);height:fit-content;max-height:92vh;padding:22px;overflow:auto}
+#celular[open]{display:grid;gap:12px}
+#celular h2{font-size:17px;padding-right:36px}
+#celular h3{font-size:14px;margin-bottom:4px}
+#celular .acciones{margin:4px 0 0;justify-content:flex-end}
+.cerrar-cel{position:absolute;top:16px;right:14px}
+.qr{width:min(250px,70vw);height:auto;aspect-ratio:1;justify-self:center;border-radius:12px;stroke:none;margin:4px 0;shape-rendering:crispEdges}
+.centro{text-align:center;font-size:13px}
+.numero-cel{font-size:56px;font-weight:300;line-height:1.1;text-align:center;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.ayuda-cel{font-size:13.5px}.ayuda-cel strong{font-weight:500}
+.ayuda-cel pre{font:12.5px/1.6 var(--codigo);background:#000;border-radius:9px;padding:9px 40px 9px 12px;margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ayuda-cel .copiar{background:#000}
+.lista-cel{min-width:0}.lista-cel ul{list-style:none;margin:0;padding:0}
+.lista-cel li{display:flex;align-items:center;gap:10px;min-height:40px}.lista-cel small{flex:1;font-size:13px}.lista-cel button{margin-right:-10px;color:var(--medio)}
+#celular:focus-visible{outline:0}
+
+/* Permiso para leer otra carpeta */
+.permiso{display:grid;gap:8px;justify-items:start;margin-top:14px;border:1px solid var(--linea);border-radius:14px;padding:14px 16px;overflow-wrap:anywhere}
+.permiso strong{font-weight:500}.permiso>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}.permiso .tenue{font-size:13.5px}

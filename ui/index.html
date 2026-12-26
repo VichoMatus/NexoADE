@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
+<div id="entrada" aria-hidden="true"><svg class="logo" viewBox="192 192 640 640"><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(90 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(180 512 512)"/><path pathLength="1" d="M469.5 299.5L437 267A68 68 0 0 0 341 267L267 341A68 68 0 0 0 267 437L469.5 639.5" transform="rotate(270 512 512)"/></svg></div>
 <header id="barra">
   <button class="icono" id="ver-lado" title="Mostrar u ocultar chats (Ctrl+B)" aria-label="Mostrar u ocultar chats"></button>
   <div id="pestanas" role="tablist" aria-label="Proyectos abiertos"></div>
@@ -14,6 +15,7 @@
   <span class="hueco"></span>
   <button id="nueva" hidden></button>
   <button class="icono" id="uso" title="Uso de los modelos" aria-label="Uso de los modelos"></button>
+  <button class="icono" id="ver-celular" title="Usar en el celular" aria-label="Usar en el celular"></button>
   <button class="icono" id="ajustes" title="Ajustes" aria-label="Ajustes"></button>
   <button class="icono" id="distribuir" title="Distribución de los paneles" aria-label="Distribución de los paneles" aria-haspopup="true"></button>
   <button class="icono" id="ver-panel" title="Mostrar u ocultar agentes (Ctrl+J)" aria-label="Mostrar u ocultar agentes"></button>
@@ -46,12 +48,15 @@
 <dialog id="dialogo" aria-label="Equipo"></dialog>
 <dialog id="salida" aria-labelledby="salida-titulo"></dialog>
 <dialog id="nuevo-pr" aria-labelledby="nuevo-pr-titulo"></dialog>
+<dialog id="celular" aria-labelledby="celular-titulo"></dialog>
 <script src="base.js"></script>
+<script src="texto.js"></script>
 <script src="mosaico.js"></script>
 <script src="visor.js"></script>
 <script src="tipos.js"></script>
 <script src="editor.js"></script>
 <script src="github.js"></script>
+<script src="conexion.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.13.0
+
+- **NexoADE en tu celular:** toca el ícono del celular, escanea el código QR y sigue a tu equipo desde la misma red wifi. Puedes leer los chats, ver qué hace cada agente, escribirles y detenerlos. Parte desactivado y cada celular se autoriza en el computador.
+- **Permiso para otras carpetas:** si al equipo le falta algo que está fuera del proyecto, te pide permiso en el chat. Con «Permitir y seguir» puede leer esa carpeta, sin cambiarla, y continúa.
+- **Nueva animación al abrir:** el logo se dibuja en un segundo y da paso a la app.
+- **Arreglos:** las planillas de Excel y CSV vuelven a abrirse en el visor, y las respuestas a una entrevista se envían bien.
+
 ## 0.12.1
 
 - **Arma tu lista de relevos:** en «Sin tokens» ahora puedes poner los modelos que quieras, en el orden que quieras y varios del mismo programa. Por ejemplo, Claude y Gemini dentro de Antigravity, o los gratis primero.

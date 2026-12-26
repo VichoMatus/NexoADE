@@ -166,7 +166,7 @@ pub struct Pase { pub de: String, pub a: String, pub t: f64 }
 pub struct Revisado { pub numero: u64, pub cabeza: String }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String> }
+pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String> }
 
 /// Una ronda de la entrevista. Trae preguntas o, cuando ya está claro, un plan para aprobar.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -310,9 +310,29 @@ impl Corrida {
         (self.avisar)(&m);
         r
     }
+    /// Separa del texto las carpetas que un agente pide leer. Las que no se pueden compartir quedan explicadas en el mensaje.
+    fn pedidos(&self, texto: String) -> (String, Vec<String>) {
+        let limpia = |l: &str| l.trim().trim_start_matches(['-', '*', ' ']).to_string();
+        if !texto.lines().any(|l| limpia(l).starts_with("Acceso:")) { return (texto, vec![]); }
+        let casa = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let (repo, carpetas) = { let m = self.mision.lock().unwrap(); (m.repo.clone(), m.proyecto.carpetas.clone()) };
+        let visibles: Vec<PathBuf> = std::iter::once(&repo).chain(&carpetas).filter_map(|d| Path::new(d).canonicalize().ok()).collect();
+        let (mut queda, mut v) = (vec![], vec![]);
+        for l in texto.lines() {
+            let Some(r) = limpia(l).strip_prefix("Acceso:").map(|r| r.trim_matches(|c: char| c.is_whitespace() || "*`«».".contains(c)).to_string()).filter(|r| r.starts_with('/') || r.starts_with("~/")) else { queda.push(l.to_string()); continue };
+            let d = r.strip_prefix("~/").map_or_else(|| PathBuf::from(&r), |x| casa.join(x));
+            let d = if d.is_file() { d.parent().unwrap_or(&d).to_path_buf() } else { d };
+            match crate::archivos::compartible(&d.display().to_string(), &casa, &self.datos) {
+                Ok(d) if visibles.iter().any(|v| d.starts_with(v)) => {}
+                Ok(d) => { let d = d.display().to_string(); if !v.contains(&d) && v.len() < 4 { v.push(d); } }
+                Err(e) => queda.push(format!("Pidió ver `{r}`. {e}")),
+            }
+        }
+        (queda.join("\n").trim_end().to_string(), v)
+    }
     fn decir(&self, rol: &str, texto: impl Into<String>, alerta: bool) {
-        let texto = texto.into();
-        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: rol.into(), texto, alerta, ..Default::default() }));
+        let (texto, acceso) = if rol == "nexoade" { (texto.into(), vec![]) } else { self.pedidos(texto.into()) };
+        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: rol.into(), texto, alerta, acceso, ..Default::default() }));
     }
     fn pasar(&self, de: &str, a: &str) { self.cambiar(|m| m.pases.push(Pase { de: de.into(), a: a.into(), t: m.t })); }
 
@@ -433,7 +453,7 @@ impl Corrida {
         extra.extend(fuera);
         let vacia = self.datos.join("consultor");
         let (dir, extra, imagenes) = if aislado { std::fs::create_dir_all(&vacia).map_err(|e| e.to_string())?; (vacia, vec![], vec![]) } else { (dir, extra, imagenes) };
-        let prompt = if aislado { prompt } else { format!("{}\nTienes acceso a la carpeta del proyecto.{acceso} Si necesitas un archivo de otro lugar, no digas que no existe: di que no tienes acceso y que la persona puede agregar su carpeta en las opciones del proyecto.\n\n{guia}{prompt}", m.proyecto.contexto()) };
+        let prompt = if aislado { prompt } else { format!("{}\nTienes acceso a la carpeta del proyecto.{acceso} Si necesitas un archivo de otro lugar, no digas que no existe ni busques cómo llegar a él: pide permiso. Si no puedes hacer bien el trabajo sin eso, explica en tu respuesta para qué lo necesitas y agrega al final una línea aparte con «Acceso: » y la ruta completa de la carpeta más específica que te sirva. La persona verá un botón para permitirlo, en solo lectura.\n\n{guia}{prompt}", m.proyecto.contexto()) };
         let r = self.motor.correr(Pedido { rol, prompt, dir: &dir, extra, imagenes, esquema, reanudar }, control,
             &|texto| self.cambiar(|m| m.acciones.push(Accion { t: m.t, rol: rol.id.clone(), texto })));
         self.cambiar(|m| {
@@ -702,7 +722,8 @@ impl Corrida {
         }
         let campo = |k: &str| r.datos.as_ref().and_then(|d| d[k].as_str()).map(String::from).ok_or_else(|| "El director no entregó una respuesta válida.".to_string());
         let (respuesta, encargo) = (campo("respuesta")?, campo("encargo")?);
-        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: director.id.clone(), texto: respuesta, prs: revisados, ..Default::default() }));
+        let (respuesta, acceso) = self.pedidos(respuesta);
+        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: director.id.clone(), texto: respuesta, prs: revisados, acceso, ..Default::default() }));
         if encargo.trim().is_empty() { return Ok(r.datos.is_some_and(|d| d["explicar"] == true)); }
 
         self.asegurar_worktree()?;
@@ -1278,6 +1299,25 @@ mod pruebas {
         decir(&[], vec![]);
         assert_eq!(*motor.0.lock().unwrap(), [("director".into(), 1, 1), ("director".into(), 1, 0), ("director".into(), 0, 0)]);
         assert_eq!(c.imagenes(&c.foto(), false), [d.join("a.png"), d.join("b.png")]);
+    }
+
+    #[test]
+    fn pide_permiso_para_leer_otras_carpetas() {
+        let (c, repo) = montar("acceso", 0, false);
+        let otra = repo.parent().unwrap().parent().unwrap().join(format!("nexoade-otra-{}", std::process::id())).join("notas del curso");
+        std::fs::create_dir_all(&otra).unwrap();
+        std::fs::write(otra.join("a.md"), "x").unwrap();
+        let (o, real) = (otra.display().to_string(), otra.canonicalize().unwrap().display().to_string());
+        // Un archivo pide su carpeta, y la misma carpeta se pide una vez.
+        assert_eq!(c.pedidos(format!("Me faltan tus notas.\n\n- **Acceso:** `{o}/a.md`\nAcceso: {o}")), ("Me faltan tus notas.".into(), vec![real.clone()]));
+        assert_eq!(c.pedidos("Sin pedidos.\nAcceso: denegado".into()), ("Sin pedidos.\nAcceso: denegado".into(), vec![]));
+        // Lo que ya puede leer no se pide, y lo privado no se ofrece.
+        assert_eq!(c.pedidos(format!("Voy\nAcceso: {}", repo.display())).1, Vec::<String>::new());
+        let (t, v) = c.pedidos("Voy\nAcceso: ~/.ssh\nAcceso: /\nAcceso: ~".into());
+        assert!(v.is_empty() && t.contains("Pidió ver `/`"), "{t}");
+        c.cambiar(|m| m.proyecto.carpetas = vec![o.clone()]);
+        assert!(c.pedidos(format!("Acceso: {o}")).1.is_empty());
+        std::fs::remove_dir_all(otra.parent().unwrap()).unwrap();
     }
 
     #[test]
