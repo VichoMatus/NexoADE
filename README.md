@@ -7,7 +7,9 @@
 
 App de escritorio donde un equipo de agentes de IA programa contigo. Tú conversas con un Director, y él reparte el trabajo.
 
-![Captura de NexoADE en modo aprender](captura.png)
+[![Video de presentación: el equipo programa, revisa y explica un cambio, y un recorrido por las funciones](video/presentacion.webp)](video/presentacion.mp4)
+
+El video usa la interfaz real con datos de ejemplo. Haz clic para verlo con música y en mejor calidad.
 
 ## Cómo funciona
 
@@ -90,6 +92,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/archivos.rs`: explorador de archivos, guardado de lo que editas y terminal.
 - `app/src/version.rs`: avisos e instalación de versiones nuevas.
 - `logo/`: la imagen original (`Nexo.webp`) y el logo en vector: negro, blanco e ícono. Tras cambiar `icono.svg`: `rsvg-convert -w 256 logo/icono.svg -o app/icons/icon.png`.
+- `video/`: video de presentación y lo necesario para grabarlo de nuevo con `node video/grabar.mjs`. `guion.js` dice qué ocurre en cada segundo y `musica.py` compone la música.
 - `maqueta/`: primera maqueta, con datos simulados.
 
 ## Datos y privacidad

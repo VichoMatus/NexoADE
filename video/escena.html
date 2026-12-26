@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Video de presentación de NexoADE</title>
+<!-- Abre la interfaz real (ui/index.html) con un núcleo simulado. grabar.mjs avanza el reloj cuadro a cuadro. -->
+<style>
+*{box-sizing:border-box}
+html{overflow:clip}
+body{margin:0;width:1920px;height:1080px;overflow:clip;background:#0c0c0c;color:#f2f2f2;font-family:"Inter","Adwaita Sans",sans-serif;position:relative}
+#ventana{position:absolute;left:0;top:0;width:1280px;height:760px;transform-origin:0 0;border-radius:12px;overflow:clip;box-shadow:0 0 0 1px #2c2c2c}
+iframe{width:1280px;height:760px;border:0;display:block}
+#cursor{position:absolute;left:0;top:0;width:26px;height:26px;pointer-events:none;filter:drop-shadow(0 1px 2px #000)}
+#banda{position:absolute;inset:auto 0 0;height:300px;background:linear-gradient(transparent,#0c0c0c 46%)}
+#rotulo{position:absolute;left:0;right:0;bottom:52px;display:flex;justify-content:center;align-items:center;gap:22px;font-size:52px;font-weight:500;letter-spacing:-.02em;white-space:nowrap}
+#rotulo i{width:20px;height:20px;border-radius:50%;flex:none}
+#portada{position:absolute;inset:0;background:#0c0c0c;display:grid;place-content:center;justify-items:center;text-align:center}
+#portada svg{width:210px;height:210px;fill:none;stroke:#f2f2f2;stroke-width:46;stroke-linecap:round;stroke-linejoin:round}
+#portada path{stroke-dasharray:1.01}
+#nombre{font-size:124px;font-weight:600;letter-spacing:-.045em;line-height:1;margin-top:46px}
+#lema{font-size:50px;letter-spacing:-.02em;color:#b4b4b4;margin-top:30px}
+#fin{font-size:40px;color:#8b8b8b;margin-top:64px;white-space:nowrap}
+#url{font-size:44px;font-weight:500;margin-top:22px}
+#lista{position:absolute;inset:0;display:grid;align-content:center;justify-content:center;gap:26px;font-size:54px;letter-spacing:-.02em}
+#lista strong{font-weight:500}#lista span{color:#8b8b8b}
+#problema{position:absolute;inset:0;background:#0c0c0c;overflow:hidden}
+#muro{position:absolute;left:90px;right:0;top:50px;font:25px/42px "JetBrainsMono Nerd Font","JetBrains Mono",monospace;white-space:pre;color:#777;opacity:.5}
+#muro .mas{color:#5fca90;background:#5fca9018}#muro .menos{color:#f27d72;background:#f27d7218}
+#velo{position:absolute;inset:0;background:linear-gradient(transparent 22%,#0c0c0cf2 40%,#0c0c0cf2 60%,transparent 78%)}
+#frase{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:84px;font-weight:600;letter-spacing:-.035em;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="ventana"><iframe id="app"></iframe></div>
+<svg id="cursor" viewBox="0 0 26 26"><path d="M4 2l17 12-8 1.300-4 7.500z" fill="#fff" stroke="#000" stroke-width="1.500" stroke-linejoin="round"/></svg>
+<div id="banda"></div>
+<div id="rotulo"></div>
+<div id="portada">
+  <svg viewBox="192 192 640 640"></svg>
+  <div id="nombre">NexoADE</div>
+  <div id="lema"></div>
+  <div id="fin">Claude, Codex, Antigravity, opencode, Copilot u Ollama</div>
+  <div id="url">github.com/VichoMatus/NexoADE</div>
+</div>
+<div id="lista">
+  <div><strong>Pruebas</strong> <span>después de cada cambio</span></div>
+  <div><strong>Fotos</strong> <span>de tu app web, para ver si algo quedó mal</span></div>
+  <div><strong>Consultas en internet</strong> <span>con sus fuentes</span></div>
+  <div><strong>Skills</strong> <span>que enseñan al equipo a trabajar mejor</span></div>
+  <div><strong>Celular</strong> <span>para seguir el trabajo desde tu red</span></div>
+</div>
+<div id="problema"><div id="muro"></div><div id="velo"></div><div id="frase"></div></div>
+<script src="guion.js"></script>
+</body>
+</html>
