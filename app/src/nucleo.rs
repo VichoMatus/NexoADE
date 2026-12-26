@@ -728,6 +728,10 @@ impl Corrida {
             let prompt = if self.foto().sesion_director.is_some() { sigue } else { format!("{prompt}\n\n{sigue}") };
             r = self.agente(control, director, if numeros.is_empty() { "Leer el informe" } else { "Leer la revisión" }, prompt, Some(esquema(consultas > 0, revisan)))?;
         }
+        // Si contestó en texto corriente, la persona lo lee igual, sabiendo que nadie quedó trabajando.
+        if r.datos.is_none() && !r.texto.trim().is_empty() && !r.texto.contains("\"respuesta\"") {
+            r.datos = Some(json!({"respuesta": format!("{}\n\nEl Director no usó el formato que NexoADE necesita para encargar trabajo, así que el equipo no empezó nada. Si esperabas cambios, pídelos de nuevo.", r.texto.trim()), "encargo": "", "explicar": false}));
+        }
         let campo = |k: &str| r.datos.as_ref().and_then(|d| d[k].as_str()).map(String::from).ok_or_else(|| "El director no entregó una respuesta válida.".to_string());
         let (respuesta, encargo) = (campo("respuesta")?, campo("encargo")?);
         let (respuesta, acceso) = self.pedidos(respuesta);

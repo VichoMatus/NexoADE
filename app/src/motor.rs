@@ -72,7 +72,12 @@ impl Motor for Agentes {
             if !p.imagenes.is_empty() && matches!(p.rol.motor.as_str(), "claude" | "gemini") { p.prompt += &format!("\n\nEstas imágenes acompañan el pedido. Ábrelas antes de responder:\n{}", p.imagenes.iter().map(|i| i.display().to_string()).collect::<Vec<_>>().join("\n")); }
         }
         let (rol, dir, extra, esquema) = (p.rol, p.dir, p.extra.clone(), p.esquema.clone());
-        let correr = |p: Pedido| { let r = correr(p, control, accion); if let Ok(r) = &r { uso::anotar(&rol.motor, &rol.modelo, r.uso); } r };
+        // Sin formato pedido, el director a veces repite el de su mensaje anterior.
+        let habitual = serde_json::json!({"required":["respuesta","encargo"]});
+        let formato = esquema.clone().unwrap_or_else(|| habitual.clone());
+        let claves = pide(&formato);
+        let accion = |t: String| { let t = sin_json(&t, &claves); if !t.trim().is_empty() { accion(t) } };
+        let correr = |p: Pedido| { let r = correr(p, control, &accion); if let Ok(r) = &r { uso::anotar(&rol.motor, &rol.modelo, r.uso); } r };
         let mut r = correr(p)?;
         if esquema.is_none() {
             // Un turno cortado llega como si hubiera terminado bien, pero vacío.
@@ -80,14 +85,15 @@ impl Motor for Agentes {
                 let prompt = format!("Tu turno se cortó antes de terminar. {}Continúa el encargo desde donde quedó y, al final, resume lo que hiciste.", if rol.motor == "gemini" { format!("{SIN_TERMINAL} ") } else { String::new() });
                 r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
             }
+            if let Some(t) = json_en(&r.texto, &habitual).and_then(|d| d["respuesta"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)) { r.texto = t; }
             return if r.texto.trim().is_empty() { Err("Terminó sin responder. Prueba de nuevo o elige otro modelo.".into()) } else { Ok(r) };
         }
-        r.datos = r.datos.or_else(|| json_en(&r.texto));
+        r.datos = r.datos.or_else(|| json_en(&r.texto, &formato));
         // A veces un agente termina sin entregar el formato pedido: se le pide una vez más en la misma sesión.
         if let (None, Some(_)) = (&r.datos, &r.sesion) {
             let prompt = "Terminaste sin entregar tu respuesta. Entrégala ahora en el formato pedido, según lo que ya averiguaste, sin usar más herramientas.".into();
             r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
-            r.datos = r.datos.or_else(|| json_en(&r.texto));
+            r.datos = r.datos.or_else(|| json_en(&r.texto, &formato));
         }
         Ok(r)
     }
@@ -120,8 +126,41 @@ pub fn sin_tokens(e: &str) -> bool {
         || ["usage limit", "spend limit", "limit reached", "out of usage", "out of credits", "quota", "resource_exhausted", "credit balance", "insufficient balance", "insufficient credits", "rate limit", "error 429", "error 402"].iter().any(|x| e.contains(x))
 }
 
-/// Objeto JSON dentro de un texto, por ejemplo en un bloque de código.
-pub fn json_en(t: &str) -> Option<Value> { serde_json::from_str(t.get(t.find('{')?..=t.rfind('}')?)?).ok() }
+/// Los objetos JSON que hay en un texto y dónde están. Algunos modelos dejan saltos de línea sin codificar dentro de los textos, repiten el objeto o escriben algo alrededor.
+fn objetos(t: &str) -> Vec<(std::ops::Range<usize>, Value)> {
+    let (mut v, mut desde) = (vec![], 0);
+    while let Some(i) = t[desde..].find('{').map(|i| i + desde) {
+        let (mut limpio, mut nivel, mut dentro, mut escape, mut fin) = (String::new(), 0, false, false, None);
+        for (j, c) in t[i..].char_indices() {
+            if dentro && c.is_control() { limpio += &format!("\\u{:04x}", c as u32); escape = false; continue; }
+            limpio.push(c);
+            match c {
+                _ if escape => escape = false,
+                '\\' if dentro => escape = true,
+                '"' => dentro = !dentro,
+                '{' if !dentro => nivel += 1,
+                '}' if !dentro => { nivel -= 1; if nivel == 0 { fin = Some(i + j + 1); break; } }
+                _ => {}
+            }
+        }
+        desde = i + 1;
+        if let Some((f, o)) = fin.and_then(|f| Some((f, serde_json::from_str(&limpio).ok()?))) { v.push((i..f, o)); desde = f; }
+    }
+    v
+}
+fn cumple(v: &Value, pide: &[&str]) -> bool { v.is_object() && pide.iter().all(|k| v.get(k).is_some()) }
+fn pide(esquema: &Value) -> Vec<&str> { esquema["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect() }
+/// La última respuesta completa que hay en un texto.
+pub fn json_en(t: &str, esquema: &Value) -> Option<Value> { let p = pide(esquema); objetos(t).into_iter().rev().map(|o| o.1).find(|v| cumple(v, &p)) }
+/// Lo que el agente escribió aparte de su respuesta en JSON, que es para NexoADE y no para la persona.
+fn sin_json(t: &str, pide: &[&str]) -> String {
+    let (mut s, mut desde, mut hubo) = (String::new(), 0, false);
+    for (r, _) in objetos(t).iter().filter(|o| cumple(&o.1, pide)) { s += &t[desde..r.start]; desde = r.end; hubo = true; }
+    if !hubo { return t.into(); }
+    s += &t[desde..];
+    // Alrededor suelen quedar restos, como un paréntesis o las marcas del bloque de código.
+    if s.replace("```json", "").chars().any(char::is_alphanumeric) { s.replace("```json", "").trim().trim_end_matches(['`', ')', '\n', ' ']).into() } else { String::new() }
+}
 
 /// Corre un programa que emite una línea JSON por evento. Devuelve lo que escribió en stderr.
 pub fn eventos(mut c: Command, nombre: &str, entrada: String, control: &Control, mut linea: impl FnMut(Value)) -> Result<String, String> {
@@ -482,10 +521,29 @@ mod pruebas {
         let r = fin_claude(Some(json!({"subtype":"success","is_error":false,"result":"ok","session_id":"s","structured_output":{"a":1}})), "").unwrap();
         assert_eq!((r.texto.as_str(), r.datos.unwrap()["a"].as_i64()), ("ok", Some(1)));
         assert_eq!(fin_claude(None, "sin sesión").unwrap_err(), "sin sesión");
-        assert_eq!(json_en("Listo:\n```json\n{\"a\":1}\n```").unwrap()["a"], 1);
+        assert_eq!(json_en("Listo:\n```json\n{\"a\":1}\n```", &json!({"required":["a"]})).unwrap()["a"], 1);
         for si in ["You've hit your session limit · resets 3pm", "You've hit your usage limit. Upgrade to Plus", "RESOURCE_EXHAUSTED: x", "Free usage limit reached. Connect a provider", "You've reached the spend limit for this model.", "X respondió con el error 402: no"] { assert!(sin_tokens(si), "{si}"); }
         for no in ["Context limit reached", "No se pudo conectar", "sin sesión"] { assert!(!sin_tokens(no), "{no}"); }
-        assert!(json_en("} nada {").is_none() && json_en("").is_none());
+        assert!(json_en("} nada {", &json!({})).is_none() && json_en("", &json!({})).is_none());
+    }
+
+    #[test]
+    fn entiende_respuestas_mal_escritas() {
+        let e = json!({"required":["respuesta","encargo"]});
+        let lee = |t: &str| json_en(t, &e).map(|v| v["respuesta"].as_str().unwrap().to_string());
+        // Saltos de línea sin codificar, y la respuesta entregada dos veces.
+        let una = "{\"encargo\":\"\",\"respuesta\":\"Listo.\n\nUsa \\\"Probar\\\" y {revisa}\testo\"}";
+        let dicho = "Listo.\n\nUsa \"Probar\" y {revisa}\testo";
+        assert_eq!(lee(una).as_deref(), Some(dicho));
+        assert_eq!(lee(&format!("{}\n{una}", una.replace("Listo", "Antes"))).as_deref(), Some(dicho));
+        assert_eq!(lee(&format!("Miré fn a() {{ b }} y {{}}.\n```json\n{una}\n```")).as_deref(), Some(dicho));
+        assert!(lee("{\"respuesta\":\"a medias").is_none() && lee("{\"otra\":{\"a\":1}}").is_none());
+        // En la actividad solo queda lo que es para la persona.
+        let p = ["respuesta", "encargo"];
+        assert_eq!(sin_json(&format!("{una}\n{una}"), &p), "");
+        assert_eq!(sin_json(&format!("```json\n{una}\n```"), &p), "");
+        assert_eq!(sin_json("Revisé la copia.\n{\"skills\":[]})", &["skills"]), "Revisé la copia.");
+        assert_eq!(sin_json("Ejecutó `awk {print}`", &p), "Ejecutó `awk {print}`");
     }
 
     #[test]

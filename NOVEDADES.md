@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.16.1
+
+- **El Director ya no se detiene por una respuesta mal escrita:** con algunos modelos, el chat terminaba en «no entregó una respuesta válida» y no podía continuar.
+- **Las respuestas dejan de aparecer como código**, repetidas y con textos como «encargo» o «quien».
+
 ## 0.16.0
 
 - **NexoADE te avisa cuando el equipo termina**, con un sonido propio. Suena distinto si algo espera por ti, como una pregunta, un permiso o un error.

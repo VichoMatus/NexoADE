@@ -346,12 +346,12 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
     let mut datos = None;
     if let Some(e) = &p.esquema {
         let completo = |d: &Value| e["required"].as_array().into_iter().flatten().filter_map(Value::as_str).all(|k| d.get(k).is_some());
-        datos = json_en(&texto).filter(completo);
+        datos = json_en(&texto, e).filter(completo);
         if datos.is_none() {
             m.push(json!({"role":"user","content":format!("Entrega ahora tu respuesta final solo como un objeto JSON que cumpla este esquema:\n{e}")}));
             let formato = if ollama { json!({"format":e}) } else { json!({"response_format":{"type":"json_schema","json_schema":{"name":"respuesta","strict":true,"schema":e}}}) };
             let t = match preguntar(&mut m, formato) { Err(x) if x.contains("error 400") || x.contains("error 422") => preguntar(&mut m, json!({}))?.0, r => r?.0 };
-            datos = json_en(&t).filter(completo);
+            datos = json_en(&t, e).filter(completo);
             texto = t;
         }
     }
