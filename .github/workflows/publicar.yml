@@ -3,6 +3,8 @@ name: Publicar versión
 on:
   push:
     tags: ['v*']
+  # Botón «Run workflow» en GitHub: publica la versión que tenga main, sin necesitar una terminal.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     # Un sistema más antiguo produce un programa que abre en más distribuciones.
     container: ubuntu:22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
@@ -22,8 +26,19 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
-      - name: Comprobar que la etiqueta coincida con la versión
-        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)"
+      - name: Comprobar la versión
+        id: version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
+          grep -qxF "## $v" NOVEDADES.md || { echo "::error::Falta la sección $v en NOVEDADES.md"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$GITHUB_REF_NAME" = "v$v"
+          else
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Solo se publica desde main"; exit 1; }
+            hay=$(cd / && git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$v")
+            [ -z "$hay" ] || { echo "::error::La versión $v ya existe"; exit 1; }
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Probar y compilar
         working-directory: app
         run: |
@@ -36,7 +51,7 @@ jobs:
           mkdir salida
           cp app/target/release/nexoade salida/nexoade-linux-x86_64
           cp app/icons/icon.png salida/nexoade.png
-          ./empaquetar.sh "${GITHUB_REF_NAME#v}" salida
+          ./empaquetar.sh "${{ steps.version.outputs.version }}" salida
       - uses: actions/upload-artifact@v4
         with:
           name: salida
@@ -57,6 +72,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.compilar.outputs.version }}
         run: |
           mv salida/notas.md notas.md
-          gh release create "$GITHUB_REF_NAME" salida/* --verify-tag --title "NexoADE ${GITHUB_REF_NAME#v}" --notes-file notas.md
+          # Con una etiqueta ya subida se usa esa; con el botón, GitHub la crea en el commit compilado.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then set -- --verify-tag; else set -- --target "$GITHUB_SHA"; fi
+          gh release create "v$VERSION" salida/* "$@" --title "NexoADE $VERSION" --notes-file notas.md
