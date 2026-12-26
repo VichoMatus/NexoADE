@@ -73,9 +73,12 @@ function fotoDe(id,n){const k=id+'/'+n,i=h('img',{alt:'Imagen adjunta'}),b=h('bu
   if(!fotos.has(k))fotos.set(k,invoke('imagen',{id,nombre:n}).then(d=>URL.createObjectURL(new Blob([d]))));fotos.get(k).then(u=>i.src=u,()=>{fotos.delete(k);b.replaceChildren('Imagen no disponible');b.disabled=true});return b}
 function verFoto(src){const d=h('div',{id:'foto',popover:'auto',onclick:()=>d.hidePopover(),ontoggle:e=>e.newState==='closed'&&d.remove()},h('img',{src,alt:'Imagen adjunta'}));document.body.append(d);d.showPopover()}
 
-// Si la app falló o dejó algo abierto al probarla, el equipo puede corregirlo con lo que quedó anotado.
-function trasProbar(m,s,i){const p=s.prueba;if(!p?.falla||i!==m.mensajes.length-1||m.estado==='viva')return null;
-  return h('div',{className:'acciones-prueba'},h('button',{type:'button',className:'blanco',onclick:intentar(()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:'Al probar la app pasó lo que anotó NexoADE. Encuentra la causa y corrígela.',entrevista:false,imagenes:[]}))},'Que el equipo lo corrija'),
+// Después de probar la app, la persona cuenta lo que NexoADE no puede ver y el equipo sigue desde ahí.
+function trasProbar(m,s,i){const p=s.prueba;if(!p||i!==m.mensajes.length-1||m.estado==='viva')return null;
+  const pedir=texto=>intentar(()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto,entrevista:false,imagenes:[]}));
+  return h('div',{className:'acciones-prueba'},p.falla?h('button',{type:'button',className:'blanco',onclick:pedir('Al probar la app pasó lo que anotó NexoADE. Encuentra la causa y corrígela.')},'Que el equipo lo corrija'):null,
+    h('button',{type:'button',className:'borde',onclick:pedir('Abrí la app con «Probar», pero no apareció nada en pantalla. Revisa en el código cómo se abre de verdad: qué programa la inicia y qué la hace visible. Si el comando de «Probar» no es el correcto, dime cuál usar. Si es un error del código, corrígelo.')},'No apareció en pantalla'),
+    typeof probarApp==='function'?h('button',{type:'button',className:'borde',onclick:()=>probarApp(m,true)},'Cambiar el comando'):null,
     p.quedaron&&typeof probando==='object'?h('button',{type:'button',className:'borde',onclick:e=>{e.target.disabled=true;invoke('cerrar_restos',{marca:p.marca}).then(()=>e.target.textContent='Procesos cerrados',x=>error(x))}},p.quedaron===1?'Cerrar ese proceso':'Cerrar esos procesos'):null)}
 // Lo que la persona tiene sin commit: guardarlo aquí mismo o seguir sin eso.
 const ESTADOS_GIT={'??':'Nuevo',A:'Nuevo',D:'Borrado'},DELICADO=/(^|\/)(\.env(\.(?!example|sample)[^/]*)?|id_[a-z0-9]+|[^/]*\.(pem|key|p12|keystore)|credentials[^/]*\.json)$/i;

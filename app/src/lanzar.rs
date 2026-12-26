@@ -87,12 +87,36 @@ fn marcados(marca: &str) -> Vec<(u32, String)> {
 /// Cierra lo que dejó abierto una prueba. Vuelve a mirar la marca: un número de proceso puede ser hoy de otro programa.
 pub fn cerrar_restos(marca: &str) { if marca.is_empty() { return; } for (p, _) in marcados(marca) { senal("-TERM", &p.to_string()); } }
 
+/// El programa en Rust que abre la interfaz de quickshell, si el proyecto tiene uno.
+fn iniciador(dir: &Path) -> Option<String> {
+    let (mut faltan, mut vistos, mut hallados) = (vec![dir.to_path_buf()], 0, vec![]);
+    while let Some(d) = faltan.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let (r, n, tipo) = (e.path(), e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?);
+            if tipo.is_dir() { if !n.starts_with('.') && n != "target" && n != "node_modules" { faltan.push(r); } continue; }
+            if !tipo.is_file() || !n.ends_with(".rs") { continue; }
+            vistos += 1;
+            if vistos > 2_000 { return None; }
+            if !std::fs::read_to_string(&r).is_ok_and(|t| t.contains("\"quickshell\"") || t.contains("\"qs\"")) { continue; }
+            // La carpeta del paquete al que pertenece ese archivo.
+            if let Some(p) = r.ancestors().skip(1).take_while(|p| p.starts_with(dir)).find(|p| p.join("Cargo.toml").is_file()) {
+                if p.join("src/main.rs").is_file() { hallados.push(p.strip_prefix(dir).ok()?.to_str()?.to_string()); }
+            }
+        }
+    }
+    hallados.sort();
+    let p = hallados.into_iter().find(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !p.starts_with('-'))?;
+    Some(if p.is_empty() { "cargo run --release".into() } else { format!("cargo run --release --manifest-path {p}/Cargo.toml") })
+}
+
 /// Cómo se abre este proyecto, según sus archivos.
 pub fn sugerir(dir: &Path) -> Option<String> {
     let hay = |f: &str| dir.join(f).is_file();
     let mut qml: Vec<String> = std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.path().join("shell.qml").is_file()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !n.starts_with('-')).map(|n| format!("{n}/shell.qml")).collect();
     qml.sort();
     if hay("shell.qml") { qml.insert(0, "shell.qml".into()); }
+    // Muchas interfaces de quickshell esperan ocultas a que su programa las muestre: se abre ese programa.
+    if !qml.is_empty() { if let Some(c) = iniciador(dir) { return Some(c); } }
     if let Some(q) = qml.first() { return Some(format!("{}quickshell -p {q}", if hay("Cargo.toml") { "cargo build --release && " } else { "" })); }
     if hay("Cargo.toml") { return hay("src/main.rs").then(|| "cargo run".into()); }
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("package.json")).ok()?).ok()?;
@@ -133,6 +157,15 @@ mod pruebas {
         std::fs::write(d.join("overlay/shell.qml"), "").unwrap();
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
         assert_eq!(sugerir(&d).unwrap(), "cargo build --release && quickshell -p overlay/shell.qml");
+        // Si un programa del proyecto abre esa interfaz, se usa el programa.
+        std::fs::create_dir_all(d.join("consola/src")).unwrap();
+        std::fs::write(d.join("consola/Cargo.toml"), "").unwrap();
+        std::fs::write(d.join("consola/src/main.rs"), "mod overlay;").unwrap();
+        std::fs::write(d.join("consola/src/overlay.rs"), "Command::new(\"quickshell\")").unwrap();
+        assert_eq!(sugerir(&d).unwrap(), "cargo run --release --manifest-path consola/Cargo.toml");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/main.rs"), "Command::new(\"qs\")").unwrap();
+        assert_eq!(sugerir(&d).unwrap(), "cargo run --release");
         let _ = std::fs::remove_dir_all(d);
     }
 }

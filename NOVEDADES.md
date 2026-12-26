@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.16.2
+
+- **«Probar» abre el programa correcto:** si un programa del proyecto es el que muestra la interfaz de quickshell, NexoADE sugiere ese. Antes la interfaz podía quedar cargada sin aparecer.
+- **«No apareció en pantalla»:** un botón nuevo después de probar la app, para que el equipo busque la causa. También puedes cambiar el comando ahí mismo.
+- **El Director no da por comprobado lo que nadie vio:** que la app abra sin errores ya no cuenta como prueba.
+
 ## 0.16.1
 
 - **El Director ya no se detiene por una respuesta mal escrita:** con algunos modelos, el chat terminaba en «no entregó una respuesta válida» y no podía continuar.

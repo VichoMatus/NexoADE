@@ -1009,7 +1009,7 @@ impl Corrida {
         let salida = recorte_final(&f.salida, if falla { 6_000 } else { 1_500 });
         let bloque = if salida.is_empty() { String::new() } else { format!("\n\nLo último que escribió:\n```\n{}\n```", salida.replace("```", "'''")) };
         let prueba = Some(Prueba { falla, quedaron: f.quedaron.len(), marca: marca.into() });
-        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: format!("Probaste la app con `{orden}` durante {tiempo}. {cierre} {restos}{bloque}"), alerta: falla, prueba, ..Default::default() }));
+        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: format!("Probaste la app con `{orden}` durante {tiempo}. {cierre} {restos} NexoADE no puede ver si apareció en pantalla: eso solo lo sabes tú.{bloque}"), alerta: falla, prueba, ..Default::default() }));
     }
     pub fn anotar_pr(&self, pr: u64) {
         let nuevo = self.cambiar(|m| { m.subido = true; m.pr.replace(pr) != Some(pr) });
@@ -1047,7 +1047,7 @@ fn contexto_app(m: &Mision, rol: &Rol, dir: &Path) -> String {
     format!("Dónde estás: trabajas dentro de NexoADE {}, una app de escritorio donde una persona dirige un equipo de agentes desde un chat. Tú eres {}. Equipo activo: {equipo}. Estás en {}, {lugar}.\n\nLo que hace la app, para que nadie lo haga a mano:\n\
 - Comprobar: {comprueba}.\n\
 - Poner al día la copia: recibe sola los commits nuevos de la persona al empezar cada mensaje. Si ella tiene cambios sin commit, le ofrece guardarlos con un botón.\n\
-- «Probar»: abre la app real en la sesión de la persona, desde la copia, y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando.\n\
+- «Probar»: abre la app real en la sesión de la persona, desde la copia, y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando. Que abra y cierre sin errores no prueba que se haya visto ni que funcione: no lo des por comprobado hasta que ella lo diga.\n\
 - «Guardar en rama»: hace el commit. «Crear PR»: sube la rama a GitHub.\n\n\
 Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display())
 }
