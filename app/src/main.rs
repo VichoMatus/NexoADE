@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod abierto;
 mod archivos;
+mod fotos;
 mod github;
 mod motor;
 mod nucleo;
@@ -257,7 +258,7 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     config.halladas = halladas(&h, &proyecto, &config.skills);
     // El Consultor ayuda, pero no hace falta: sin un modelo que busque, el equipo trabaja sin él.
     for r in roles.iter_mut().filter(|r| r.tipo == nucleo::Tipo::Consultor) { r.activo &= motor::busca(&r.motor) && ajustes.proveedores.contains(&r.motor); }
-    if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && !ajustes.proveedores.contains(&r.motor)) {
+    if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && (r.tipo != nucleo::Tipo::Probador || config.con_fotos()) && !ajustes.proveedores.contains(&r.motor)) {
         return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
     }
     let c = match &id { Some(id) => app.buscar(id)?, None => Corrida::crear(Path::new(&proyecto), &app.datos, Arc::new(motor::Agentes), aviso(h, &app.datos))? };
@@ -321,6 +322,11 @@ fn main() {
             if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Consultor) {
                 let codex = roles.iter().find(|r| r.motor == "codex" && ajustes.proveedores.contains(&r.motor)).cloned();
                 roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Consultor).map(|r| if ajustes.proveedores.contains(&r.motor) { r } else if let Some(c) = &codex { Rol { motor: c.motor.clone(), modelo: c.modelo.clone(), esfuerzo: c.esfuerzo.clone(), ..r } } else { Rol { activo: false, ..r } }));
+            }
+            // Y el Probador, con el modelo del Director, que ya está conectado.
+            if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Probador) {
+                let d = roles.iter().find(|r| r.tipo == nucleo::Tipo::Director).cloned();
+                roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Probador).map(|r| match &d { Some(d) => Rol { motor: d.motor.clone(), modelo: d.modelo.clone(), esfuerzo: d.esfuerzo.clone(), ..r }, None => r }));
             }
             let mut misiones = BTreeMap::new();
             for e in std::fs::read_dir(datos.join("misiones"))?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {

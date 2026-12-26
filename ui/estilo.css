@@ -389,6 +389,7 @@ button.enlace{display:inline;padding:0;border-radius:3px;text-align:left;overflo
 
 /* Imágenes */
 .fotos{flex-basis:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-bottom:6px}
+.msj:not(.yo) .fotos{justify-content:flex-start;align-items:flex-start;margin-top:10px}
 .foto{padding:0;border-radius:10px;overflow:hidden;color:var(--tenue)}
 .foto img{display:block;max-width:220px;max-height:160px;object-fit:cover}
 #adjuntos{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}

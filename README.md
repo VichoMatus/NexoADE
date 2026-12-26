@@ -32,6 +32,7 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 - **Visor de archivos:** abre PDF, imágenes, Excel, CSV, Word y PowerPoint dentro de la app, sin instalar nada más.
 - **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Antes de cada pedido, el Director escoge las que sirven. En cada proyecto puedes apagarlas o dejarlas siempre activas, de a una o todas juntas. Funcionan con cualquier modelo.
 - **Verificación:** si quieres, cada proyecto tiene un comando de pruebas que corre antes de mostrarte el cambio. Si falla, el trabajo vuelve a quien programa.
+- **Fotos de tu app web:** si indicas cómo abrirla, el Probador le saca fotos en tamaño computador y celular después de cada cambio, y lo devuelve si algo se ve mal. Usa un navegador oculto (Chrome, Chromium, Brave o Edge), nunca tu pantalla.
 - **Imágenes en el chat:** pega, arrastra o adjunta capturas para que el equipo las vea.
 - **Carpetas extra:** da acceso de solo lectura a otras carpetas. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.
 - **Uso de los modelos:** cuánto queda de los límites de Claude, Codex y Antigravity, y cuántos tokens usó cada modelo en NexoADE.
@@ -78,6 +79,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/motor.rs`: Claude Code, Codex y Antigravity, con sus permisos.
 - `app/src/otros.rs`: opencode y GitHub Copilot, dentro de la misma caja que Antigravity.
 - `app/src/prueba.rs`: corre el comando de verificación en una caja.
+- `app/src/fotos.rs`: abre la app web en una caja y la fotografía con un navegador oculto.
 - `app/src/uso.rs`: cuenta los tokens y consulta los límites de cada cuenta.
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/skills.rs`: busca las skills instaladas y prepara su texto para los agentes.

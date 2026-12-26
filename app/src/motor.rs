@@ -69,7 +69,7 @@ impl Motor for Agentes {
         // Claude y Antigravity abren las imágenes con su herramienta de lectura; los demás las reciben junto al mensaje.
         if matches!(p.rol.motor.as_str(), "claude" | "gemini" | "opencode" | "copilot") {
             for i in &p.imagenes { if let Some(d) = i.parent().filter(|d| !p.extra.iter().any(|e| e == d)) { p.extra.push(d.into()); } }
-            if !p.imagenes.is_empty() && matches!(p.rol.motor.as_str(), "claude" | "gemini") { p.prompt += &format!("\n\nLa persona adjuntó estas imágenes. Ábrelas antes de responder:\n{}", p.imagenes.iter().map(|i| i.display().to_string()).collect::<Vec<_>>().join("\n")); }
+            if !p.imagenes.is_empty() && matches!(p.rol.motor.as_str(), "claude" | "gemini") { p.prompt += &format!("\n\nEstas imágenes acompañan el pedido. Ábrelas antes de responder:\n{}", p.imagenes.iter().map(|i| i.display().to_string()).collect::<Vec<_>>().join("\n")); }
         }
         let (rol, dir, extra, esquema) = (p.rol, p.dir, p.extra.clone(), p.esquema.clone());
         let correr = |p: Pedido| { let r = correr(p, control, accion); if let Ok(r) = &r { uso::anotar(&rol.motor, &rol.modelo, r.uso); } r };

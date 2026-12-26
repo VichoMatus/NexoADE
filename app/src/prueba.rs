@@ -19,7 +19,7 @@ const ARCHIVOS: [&str; 4] = [".netrc", ".git-credentials", ".claude.json", ".pgp
 #[derive(Debug, PartialEq)]
 pub struct Resultado { pub paso: bool, pub salida: String }
 
-fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
+pub fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
     let mut c = Command::new("bwrap");
     c.args(["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
     // Sin esto no se podrían descargar dependencias.
@@ -36,7 +36,7 @@ fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
     c
 }
 
-fn sueltos(dir: &Path) -> BTreeSet<PathBuf> { git(dir, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default().split('\0').filter(|s| !s.is_empty()).map(|s| dir.join(s)).collect() }
+pub fn sueltos(dir: &Path) -> BTreeSet<PathBuf> { git(dir, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default().split('\0').filter(|s| !s.is_empty()).map(|s| dir.join(s)).collect() }
 
 /// Algunos contenedores, como el que compila en GitHub, no permiten abrir cajas.
 #[cfg(test)]
@@ -83,7 +83,7 @@ pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Cont
 }
 
 /// Final del texto, sin los códigos de color de la terminal.
-fn ultimo(t: &str) -> String {
+pub fn ultimo(t: &str) -> String {
     let (mut s, mut c) = (String::new(), t.chars().peekable());
     while let Some(x) = c.next() {
         if x == '\u{1b}' { if c.peek() == Some(&'[') { c.next(); while c.next().is_some_and(|x| !x.is_ascii_alphabetic()) {} } }
