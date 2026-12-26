@@ -125,8 +125,9 @@ function cuadro(total){const t=total-PROBLEMA;T=t;problema(total);
   const ls=$('lista');ls.style.opacity=t>FIN?lim((CIERRE-t)/.3):0;[...ls.children].forEach((e,i)=>{const k=sale((t-FIN-.1-i*.16)/.6);e.style.opacity=k;e.style.transform=`translateY(${(1-k)*24}px)`});
 
   // El logo abre, después del problema, y cierra el video.
-  const fin=t>CIERRE,u=fin?t-CIERRE-.1:t-.1;
-  $('portada').style.visibility=t>=0&&t<3.3||fin?'visible':'hidden';$('portada').style.opacity=fin?1:1-lim((t-2.8)/.4);$('portada').style.background=fin?'none':'#0c0c0c';
+  // También es el primer cuadro: es el que GitHub muestra antes de reproducir.
+  const tapa=total<.9,fin=t>CIERRE,u=tapa?9:fin?t-CIERRE-.1:t-.1;
+  $('portada').style.visibility=tapa||t>=0&&t<3.3||fin?'visible':'hidden';$('portada').style.opacity=tapa?1-lim((total-.6)/.3):fin?1:1-lim((t-2.8)/.4);$('portada').style.background=fin?'none':'#0c0c0c';
   document.querySelectorAll('#portada path').forEach((p,i)=>{p.style.strokeDashoffset=1.01*(1-suave((u-i*.1)/.8));p.style.opacity=u>i*.1?1:0});
   const ver=(id,en)=>{const k=sale((u-en)/.6);$(id).style.opacity=k;$(id).style.transform=`translateY(${(1-k)*24}px)`};
   $('lema').textContent=fin?'Para Linux, con los modelos que ya tienes':'Un equipo de agentes que programa, revisa y te explica';
@@ -134,7 +135,7 @@ function cuadro(total){const t=total-PROBLEMA;T=t;problema(total);
 }
 
 /* El problema: una sola IA llena tu proyecto de cambios que nadie revisó */
-const FRASES=[[.2,2.7,'Una IA puede programar por ti'],[2.9,5.5,'Pero cambia tus archivos y nadie la revisa'],[5.7,8.5,'Y te quedas con código que no entiendes']];
+const FRASES=[[.9,2.7,'Una IA puede programar por ti'],[2.9,5.5,'Pero cambia tus archivos y nadie la revisa'],[5.7,8.5,'Y te quedas con código que no entiendes']];
 const MURO=['-  const usuario = await buscar(id);','+  const usuario = await repo.buscarPorId(id, { cache: true });','+  if (!usuario) return null;','   const pedidos = await listar(usuario);','-  return pedidos;','+  const activos = pedidos.filter((p) => p.estado !== "anulado");','+  return activos.map(normalizar).sort(porFecha);',' }','','+export class GestorDeSesiones extends Base {','+  #tokens = new Map();','+  constructor(opciones = {}) { super(opciones); }','+  renovar(clave) {','+    const previo = this.#tokens.get(clave);','+    this.#tokens.set(clave, { ...previo, visto: Date.now() });','+  }','-function validar(datos) {','-  if (!datos.correo) throw new Error("Falta el correo");','+function validar({ correo, clave } = {}) {','+  return Boolean(correo && clave);',' }','-  await db.guardar(factura);','+  queueMicrotask(() => db.guardar(factura));','+  emisor.emit("factura", factura.id);'];
 $('muro').append(...Array.from({length:240},(_,i)=>{const l=MURO[i*7%24===0?8:i%MURO.length],e=document.createElement('div');e.textContent=l||' ';e.className=l[0]==='+'?'mas':l[0]==='-'?'menos':'';return e}));
 function problema(t){const p=$('problema');p.style.display=t<PROBLEMA?'':'none';if(t>=PROBLEMA)return;
