@@ -106,3 +106,26 @@ function ayudaAlEscribir(t,enter){const poner=(a,b,x)=>{t.setSelectionRange(a,b)
     if(e.key==='Enter'&&(e.shiftKey||enter)&&s>=inicio){e.preventDefault();resto.trim()?poner(s,s,'\n'+sigue(sangria,punto)):poner(l.i,l.f,'')}
     else if(e.key==='Tab'){e.preventDefault();const nueva=e.shiftKey?sangria.replace(/(\t| {1,2})$/,''):sangria+'  ',p=/\d/.test(punto)?numero(l.i,nueva)+punto.at(-1):punto,antes=l.m[0].length-resto.length,x=nueva+p+' ';poner(l.i,l.i+antes,x);const y=Math.max(l.i+x.length,s+x.length-antes);t.setSelectionRange(y,y)}
     else if(e.key==='Backspace'&&s===inicio){e.preventDefault();poner(l.i,s,'')}})}
+
+/* Leer mientras el equipo trabaja */
+// Cambia solo lo que es distinto: lo que se está leyendo, seleccionando o tiene abierto se queda como está.
+// Lo que lleva campos o permisos se rehace siempre, porque sus botones dependen del estado del chat.
+function renovar(e,nuevos){nuevos=nuevos.filter(Boolean);nuevos.forEach(n=>n.hecho=n.querySelector('input,textarea,.permiso')?NaN:n.outerHTML.replaceAll(' open=""',''));let viejos=[...e.children];
+  // Una lista con tope pierde lo más antiguo: se quita de arriba sin mover lo que se está mirando.
+  const k=nuevos.length?viejos.findIndex(v=>v.hecho===nuevos[0].hecho):-1;if(k>0){const y=e.scrollTop,alto=viejos[k].offsetTop-viejos[0].offsetTop;viejos.slice(0,k).forEach(v=>v.remove());e.scrollTop=y-alto;viejos=viejos.slice(k)}
+  nuevos.forEach((n,i)=>{const v=viejos[i];if(!v)e.append(n);else if(v.hecho!==n.hecho)v.replaceWith(n)});viejos.slice(nuevos.length).forEach(v=>v.remove())}
+// Sigue el final de `e` hasta que la persona sube, aunque sea un poco. Vuelve a seguirlo cuando ella regresa al final.
+function seguidor(e,alCambiar=()=>{}){let y=0;const falta=()=>e.scrollHeight-e.scrollTop-e.clientHeight,s={si:true,
+    // Llegar al final solo cuenta si se bajó: también se llega cuando el contenido se achica.
+    mirar(){if(!e.clientHeight)return;const a=e.scrollTop;if(falta()<4){if(a>y||!a)s.si=true}else if(a<y)s.si=false;y=a;alCambiar(!s.si&&falta()>120)},
+    bajar(){const x=getSelection();if(s.si&&(x.isCollapsed||!e.contains(x.anchorNode))){e.scrollTop=e.scrollHeight;y=e.scrollTop}alCambiar(!s.si&&falta()>120)},
+    ir(){s.si=true;getSelection().removeAllRanges();s.bajar()},
+    quedar(a){s.si=false;e.scrollTop=y=a;alCambiar(falta()>120)}};
+  e.addEventListener('scroll',s.mirar);e.addEventListener('wheel',v=>{if(v.deltaY<0&&!v.ctrlKey&&e.scrollTop>0)s.si=false},{passive:true});return s}
+// El chat, con su botón para volver a lo último.
+function seguirChat(e){const b=h('button',{type:'button',id:'al-final',hidden:true,onclick:()=>s.ir()},'Ir a lo último'),s=seguidor(e,lejos=>{if(b.hidden===lejos)b.hidden=!lejos});$('pie').append(b);new ResizeObserver(s.bajar).observe(e);
+  // Lo que llega más alto que la pantalla se lee desde el principio, no desde el final.
+  s.poner=(m,nodos,otro)=>{s.mirar();const antes=otro?m.mensajes.length:s.cuantos,llegaron=m.mensajes.slice(antes);if(otro){$('hilo').replaceChildren();s.si=true}s.cuantos=m.mensajes.length;renovar($('hilo'),nodos);
+    if(llegaron.some(x=>x.rol==='yo'))return s.ir();if(!s.si)return s.bajar();
+    const ult=m.mensajes.at(-1),i=llegaron.length?antes:(ult?.leccion||ult?.entrevista)&&otro&&m.estado!=='viva'?m.mensajes.length-1:-1,u=i<0?null:$('hilo').children[i];
+    if(u&&$('hilo').lastElementChild.getBoundingClientRect().bottom-u.getBoundingClientRect().top>e.clientHeight-40)s.quedar(e.scrollTop+u.getBoundingClientRect().top-e.getBoundingClientRect().top-16);else s.bajar()};return s}

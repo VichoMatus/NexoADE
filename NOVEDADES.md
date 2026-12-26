@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.14.2
+
+- **Lee tranquilo mientras el equipo trabaja:** si subes, aunque sea un poco, el chat y el panel de Agentes se quedan donde estás. «Ir a lo último» te devuelve al final cuando quieras.
+- **Los mensajes largos se muestran desde el principio**, y lo que tenías abierto o seleccionado ya no se cierra con cada avance. También en el celular.
+
 ## 0.14.1
 
 - **Tus cambios sin commit ya no detienen al equipo:** si tienes archivos sin guardar en Git, NexoADE te los muestra en el chat. Con «Guardar en un commit y seguir» el equipo parte desde ellos, sin que abras la terminal.

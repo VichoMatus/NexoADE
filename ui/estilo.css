@@ -543,3 +543,7 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .permiso{color:var(--texto)}.permiso .entrada{margin:0}
 .pendientes{list-style:none;margin:0;padding:0;width:100%;max-height:180px;overflow:auto;font-size:13.5px;display:grid;gap:2px}
 .pendientes li{display:flex;gap:12px}.pendientes li>span:first-child{flex:none;width:76px}.pendientes li>span+span{min-width:0;overflow-wrap:anywhere}
+
+/* Volver a lo último sin perder lo que se lee */
+#pie{position:relative}
+#al-final{position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);background:var(--activo);border:1px solid var(--linea);border-radius:999px;padding:6px 15px;font-size:13.5px;white-space:nowrap;z-index:2}

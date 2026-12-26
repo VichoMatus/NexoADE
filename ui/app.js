@@ -44,20 +44,14 @@ function lado(){if(!proyecto)return $('lado').replaceChildren(h('p',{className:'
       m.estado==='viva'?null:h('button',{className:'cerrar'+(confirmar===q?' peligro':''),title:m.hay_cambios?'Borra el chat y sus cambios sin guardar':'Borra el chat','aria-label':'Borrar chat',onclick:intentar(async()=>{if(confirmar!==q){confirmar=q;return lado()}confirmar=null;await invoke('borrar',{id:m.id});borrados.add(m.id);chats.delete(m.id);if(abierto[proyecto]===m.id)irA(proyecto,null);else todo()})},confirmar===q?'¿Borrar?':icono('x')))}):[h('p',{className:'tenue'},'Aún no hay chats en este proyecto.')]))}
 
 /* Conversación */
-let hiloFirma='',pegado=true;
-// Si estabas al final del chat, sigues al final aunque cambie el espacio disponible.
-let altura=0;
-$('hilo').onscroll=()=>{const e=$('hilo'),y=e.scrollTop;if(!e.clientHeight)return;pegado=e.scrollHeight-y-e.clientHeight<60||pegado&&y>=altura;altura=y};
-new ResizeObserver(()=>{if(pegado)$('hilo').scrollTop=$('hilo').scrollHeight}).observe($('hilo'));
-function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classList.toggle('vacio',!m);$('saludo').hidden=!!m;
+let hiloFirma='';
+const sigueChat=seguirChat($('hilo'));
+function hilo(){const m=chat();document.querySelector('main').classList.toggle('vacio',!m);if(!m)$('al-final').hidden=true;$('saludo').hidden=!!m;
   if(!m){$('saludo').replaceChildren(...(proyecto?['¿Qué construimos en ',h('strong',{},nombreDe(proyecto)),'?']:['Abre un proyecto para empezar']));return}
   const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
-  const f=[m.id,m.mensajes.length,m.estado,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
-  const largo=s=>s?.leccion||s?.entrevista;
-  e.replaceChildren(...m.mensajes.map((s,i)=>mensaje(m,s,i)),
-    ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
-  // Una explicación o un plan se leen desde el principio, no desde el final.
-  if(pegado){const u=e.lastElementChild;if(largo(m.mensajes.at(-1))&&!v.length&&u.offsetHeight>e.clientHeight-60){pegado=false;altura=1e9;e.scrollTop=u.offsetTop-e.offsetTop-16}else e.scrollTop=e.scrollHeight}}
+  const f=[m.id,m.mensajes.length,m.estado,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;const otro=!hiloFirma.startsWith(m.id+',');hiloFirma=f;
+  sigueChat.poner(m,[...m.mensajes.map((s,i)=>mensaje(m,s,i)),
+    ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[])],otro)}
 
 
 /* Pantallas de configuración */
@@ -294,14 +288,15 @@ function panelArchivos(){if(!seVe('archivos')){explVisto=false;return}const otra
 // El mensaje completo ya está en el chat.
 function resumen(t){const l=t.split('\n').map(l=>l.replace(/^\s*(#{1,6}|[-*]|\d+[.)])\s+/,'').trim()).find(l=>l&&!/^(-{3,}|```.*)$/.test(l))||'';return l.length>140?l.slice(0,140).trimEnd()+'…':l}
 function panelAgentes(m){const p=$('p-agentes');
-  const pos=new Map([...p.querySelectorAll('.registro')].map(e=>[e.dataset.rol,e.scrollHeight-e.scrollTop-e.clientHeight<40?-1:e.scrollTop]));
   const cuerpo=h('div',{id:'agentes'},...(m?m.roles.filter(r=>r.activo||m.notas.some(n=>n.rol===r.id)):enEquipo()).map(r=>{
     const ns=m?m.notas.filter(n=>n.rol===r.id):[],n=ns.at(-1),viva=n&&n.fin==null,k=m?.id+r.id,ab=ns.length>0&&!plegado[k];
     const xs=ab?[...ns.map(n=>[n.inicio,n.texto,1]),...m.acciones.filter(a=>a.rol===r.id&&!m.mensajes.some(s=>s.rol===r.id&&s.texto.trim()===a.texto.trim())).map(a=>[a.t,a.texto]),...(['editor','junior'].includes(r.tipo)?[]:m.mensajes.filter(s=>s.rol===r.id).map(s=>[s.t,resumen(s.texto)]))].sort((a,b)=>a[0]-b[0]).slice(-250):[];
     return h('section',{className:'agente'+(ab?' abierto':'')+(viva?' vivo':''),c:r.color},h('button',{'aria-expanded':ab,disabled:!ns.length,'data-agente':r.id},h('span',{className:'punto'+(viva?' late':'')}),r.nombre,h('span',{className:'tenue'},nombreModelo(r)),h('span',{className:'estado','data-vivo':viva?n.inicio:''},viva?reloj(ahora(m)-n.inicio):n?'Terminó':'En espera')),
       ab?h('ul',{className:'registro','data-rol':r.id},...xs.map(([,t,f])=>h('li',{className:f?'fase':''},linea(t)))):null)}));
-  p.replaceChildren(cuerpo);
-  p.querySelectorAll('.registro').forEach(e=>{const s=pos.get(e.dataset.rol)??-1;e.scrollTop=s<0?e.scrollHeight:s})}
+  // Los registros se conservan entre avisos para poder leerlos mientras crecen.
+  const viejo=$('agentes'),mismo=viejo&&p.dataset.chat===(m?.id||'')&&viejo.children.length===cuerpo.children.length;p.dataset.chat=m?.id||'';
+  if(!mismo)p.replaceChildren(cuerpo);else[...cuerpo.children].forEach((n,i)=>{const v=viejo.children[i],a=v.querySelector('.registro'),b=n.querySelector('.registro');if(!a||a.dataset.rol!==b?.dataset.rol)return v.replaceWith(n);v.className=n.className;v.setAttribute('c',n.getAttribute('c'));if(v.firstChild.outerHTML!==n.firstChild.outerHTML)v.firstChild.replaceWith(n.firstChild);a.sigue.mirar();renovar(a,[...b.children])});
+  p.querySelectorAll('.registro').forEach(e=>{if(!e.sigue){e.sigue=seguidor(e);[...e.children].forEach(x=>x.hecho=x.outerHTML)}e.sigue.bajar()})}
 // El panel se redibuja con cada acción: escuchar en el contenedor evita perder un clic a medias.
 const plegar=e=>{const id=e.target.closest('[data-agente]:not(:disabled)')?.dataset.agente;if(!id||e.type==='keydown'&&e.key!=='Enter'&&e.key!==' ')return;if(e.type==='keydown')e.preventDefault();const k=chat().id+id;plegado[k]=!plegado[k];panel();if(e.type==='keydown')$('p-agentes').querySelector(`[data-agente="${id}"]`)?.focus()};
 $('p-agentes').onpointerdown=$('p-agentes').onkeydown=plegar;
