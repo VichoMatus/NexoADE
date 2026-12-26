@@ -328,6 +328,13 @@ fn main() {
                 let d = roles.iter().find(|r| r.tipo == nucleo::Tipo::Director).cloned();
                 roles.extend(nucleo::roles_iniciales().into_iter().filter(|r| r.tipo == nucleo::Tipo::Probador).map(|r| match &d { Some(d) => Rol { motor: d.motor.clone(), modelo: d.modelo.clone(), esfuerzo: d.esfuerzo.clone(), ..r }, None => r }));
             }
+            // El Junior queda fuera hasta que la persona lo incluya: solo le sirve a quien combina modelos.
+            if !roles.iter().any(|r| r.tipo == nucleo::Tipo::Junior) {
+                let d = roles.iter().find(|r| r.tipo == nucleo::Tipo::Director && !ajustes.proveedores.iter().any(|p| p == "claude")).cloned();
+                let j = nucleo::roles_iniciales().into_iter().find(|r| r.tipo == nucleo::Tipo::Junior).map(|r| match d { Some(d) => Rol { motor: d.motor, modelo: d.modelo, esfuerzo: d.esfuerzo, ..r }, None => r });
+                let i = roles.iter().position(|r| r.tipo == nucleo::Tipo::Editor).map_or(roles.len(), |i| i + 1);
+                if let Some(j) = j { roles.insert(i, j); }
+            }
             let mut misiones = BTreeMap::new();
             for e in std::fs::read_dir(datos.join("misiones"))?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")) {
                 if let Some(m) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<Mision>(&b).ok()) {

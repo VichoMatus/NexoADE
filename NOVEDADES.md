@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.12.0
+
+- **Junior, un segundo programador:** ponle un modelo económico y el Director le encargará los cambios chicos. Lo grande o delicado sigue yendo al Senior. También puedes pedir en tu mensaje que lo haga uno u otro.
+- **Si el Junior no puede, sigue el Senior:** pasa solo, tras un único intento, si falla la verificación, si Seguridad, Revisor u otro control devuelve el trabajo, o si el Junior no logra terminar. El Senior parte de lo avanzado, y el chat te cuenta por qué cambió de manos.
+- **Cómo activarlo:** viene fuera del equipo. Ábrelo en «Editar equipo», elige su modelo y toca «Incluir en el equipo».
+
 ## 0.11.1
 
 - **opencode 2:** NexoADE ya funciona con la versión 2, además de la 1, con sus modelos y niveles de esfuerzo. Sus ejecuciones quedan archivadas para no llenar tu historial de opencode.

@@ -156,7 +156,7 @@ pub fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_
 
 fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     // Sin Bash ni red: los roles solo leen, y el editor solo escribe dentro del worktree. El Consultor es al revés: tiene red, pero ningún archivo.
-    let (herramientas, modo) = match p.rol.tipo { Tipo::Editor => ("Read,Glob,Grep,Edit,Write", "acceptEdits"), Tipo::Consultor => ("WebSearch,WebFetch", "dontAsk"), _ => ("Read,Glob,Grep", "dontAsk") };
+    let (herramientas, modo) = match p.rol.tipo { t if t.edita() => ("Read,Glob,Grep,Edit,Write", "acceptEdits"), Tipo::Consultor => ("WebSearch,WebFetch", "dontAsk"), _ => ("Read,Glob,Grep", "dontAsk") };
     let mut c = Command::new("claude");
     c.current_dir(p.dir)
         .args(["--print", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--permission-prompts", "none"])
@@ -167,7 +167,7 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     if let Some(e) = &p.rol.esfuerzo { c.args(["--effort", e]); }
     for d in &p.extra { c.arg("--add-dir").arg(d); }
     // Agregar una carpeta también permitiría editarla.
-    if p.rol.tipo == Tipo::Editor && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| format!("Edit(/{}/**)", d.display()))); }
+    if p.rol.tipo.edita() && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| format!("Edit(/{}/**)", d.display()))); }
     if let Some(e) = &p.esquema { c.args(["--json-schema", &e.to_string()]); }
     if let Some(s) = &p.reanudar { c.args(["--resume", s]); }
     // Si NexoADE se abre desde Claude Code, el agente no debe creerse parte de esa sesión.
@@ -220,7 +220,7 @@ static N: AtomicU64 = AtomicU64::new(0);
 fn unico() -> String { format!("nexoade-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)) }
 
 fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
-    let sandbox = if p.rol.tipo == Tipo::Editor { "workspace-write" } else { "read-only" };
+    let sandbox = if p.rol.tipo.edita() { "workspace-write" } else { "read-only" };
     let mut c = Command::new("codex");
     c.current_dir(p.dir).arg("exec");
     if p.reanudar.is_some() { c.arg("resume"); }
@@ -335,7 +335,7 @@ fn caja(p: &Pedido, llavero: &Llavero) -> Result<Command, String> {
     // Que un agente no pueda dejar cambiada la configuración con la que tú usas agy.
     for f in ["antigravity-cli/settings.json", "config"] { c.arg("--ro-bind-try").arg(config.join(f)).arg(config.join(f)); }
     llavero.mostrar(&mut c);
-    c.arg(if p.rol.tipo == Tipo::Editor { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir);
+    c.arg(if p.rol.tipo.edita() { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir);
     c.arg("--chdir").arg(p.dir).args(["/run/agy", "--no-server"]);
     Ok(c)
 }

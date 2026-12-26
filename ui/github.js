@@ -78,7 +78,7 @@ function entregaPr(m){const id=m.id;return[h('span',{},m.pr?`PR #${m.pr}`:'Cambi
 // Si falta gh o la sesión, el panel de PRs explica cómo seguir.
 function fallaGithub(e){if(!['falta','sesion','sin_repo'].includes(e?.tipo))return error(e?.texto||e?.message||e);if(G.proyecto!==proyecto)cambiarGithub();G.sel=null;G.falla=e;mostrar('prs');pintarPRs()}
 async function prepararPr(m,b){b.disabled=true;b.textContent='Consultando';let l;try{l=await invoke('prs',{proyecto:m.repo,cerrados:false})}catch(e){return fallaGithub(e)}finally{componer()}
-  if(chat()?.id!==m.id)return;const d=$('nuevo-pr'),r=repos[m.repo],ramas=[...new Set([l.base,...(r?.ramas||[]).map(x=>x.nombre).filter(n=>!n.startsWith('nexoade/'))])],ultimo=m.mensajes.findLast(s=>rolDe(m,s.rol)?.tipo==='editor')?.texto||'';
+  if(chat()?.id!==m.id)return;const d=$('nuevo-pr'),r=repos[m.repo],ramas=[...new Set([l.base,...(r?.ramas||[]).map(x=>x.nombre).filter(n=>!n.startsWith('nexoade/'))])],ultimo=m.mensajes.findLast(s=>['editor','junior'].includes(rolDe(m,s.rol)?.tipo))?.texto||'';
   const titulo=h('input',{required:true,maxLength:200,value:m.objetivo.split('\n')[0].slice(0,72)}),cuerpo=h('textarea',{value:ultimo.slice(0,8000)}),base=h('select',{},...ramas.map(x=>h('option',{value:x},x))),borrador=h('input',{type:'checkbox'}),falla=h('p',{className:'peligro',role:'alert',hidden:true}),crear=h('button',{className:'blanco'},'Crear PR'),cancelar=h('button',{type:'button',onclick:()=>d.close()},'Cancelar');
   let subiendo=false;d.oncancel=e=>{if(subiendo)e.preventDefault()};
   d.replaceChildren(h('form',{onsubmit:async e=>{e.preventDefault();if(subiendo)return;subiendo=crear.disabled=cancelar.disabled=true;crear.textContent='Creando';falla.hidden=true;

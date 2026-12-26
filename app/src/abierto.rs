@@ -208,7 +208,7 @@ fn usar(p: &Pedido, nombre: &str, a: &Value, accion: &dyn Fn(String)) -> Result<
             // git grep termina con error cuando no encuentra nada.
             Ok(git(p.dir, &["grep", "--no-index", "--exclude-standard", "-nIF", "-e", q, "--", "."]).map(|t| tope(&t, 8_000)).ok().filter(|t| !t.is_empty()).unwrap_or("Sin resultados.".into()))
         }
-        "reemplazar" | "escribir" if p.rol.tipo == Tipo::Editor => {
+        "reemplazar" | "escribir" if p.rol.tipo.edita() => {
             let r = campo("ruta")?;
             let f = archivos::dentro(p.dir, r)?;
             let (nuevo, hecho) = if nombre == "escribir" { (campo("contenido")?.to_string(), "Escribió") } else {
@@ -275,7 +275,7 @@ fn achicar(m: &mut [Value], max: usize) -> Result<(), String> {
 
 pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     let s = buscar(&p.rol.motor)?;
-    let editor = p.rol.tipo == Tipo::Editor;
+    let editor = p.rol.tipo.edita();
     let archivo = |id: &str| DATOS.get().map(|d| d.join("sesiones").join(format!("{id}.json")));
     let id = p.reanudar.clone().filter(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).unwrap_or_else(|| format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
     let mut m: Vec<Value> = archivo(&id).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
@@ -355,7 +355,7 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
             texto = t;
         }
     }
-    let sesion = matches!(p.rol.tipo, Tipo::Editor | Tipo::Director).then_some(id);
+    let sesion = (p.rol.tipo.edita() || p.rol.tipo == Tipo::Director).then_some(id);
     if let Some(f) = sesion.as_deref().and_then(archivo) {
         std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         escribir_privado(&f, &m)?;

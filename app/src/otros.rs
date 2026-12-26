@@ -1,6 +1,5 @@
 //! opencode y GitHub Copilot. Los dos corren en la caja de `motor`, así que el sistema limita lo que pueden tocar.
 use crate::motor::{caja_base, consultar, corto, en_path, es_json, eventos, presentar, relativa, sin_respuesta, Control, Llavero, Modelo, Pedido, Respuesta};
-use crate::nucleo::Tipo;
 use crate::uso::Uso;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -54,7 +53,7 @@ fn es_v2() -> Result<bool, String> {
 }
 
 pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
-    let editor = p.rol.tipo == Tipo::Editor;
+    let editor = p.rol.tipo.edita();
     let (casa, prompt, v2) = (casa()?, con_formato(&p), es_v2()?);
     let mut c = caja_base(&p)?;
     let programa = montar(&mut c, "opencode")?;
@@ -112,7 +111,7 @@ fn claves_servicio(config: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(config).into_iter().flatten().flatten().filter(|f| f.file_name().to_str().is_some_and(|n| n.starts_with("service") && n.ends_with(".json"))).map(|f| f.path()).collect()
 }
 
-fn proyecto(c: &mut Command, p: &Pedido) { c.arg(if p.rol.tipo == Tipo::Editor { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir).arg("--chdir").arg(p.dir); }
+fn proyecto(c: &mut Command, p: &Pedido) { c.arg(if p.rol.tipo.edita() { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir).arg("--chdir").arg(p.dir); }
 
 fn uso_opencode(t: &Value) -> Uso {
     let n = |v: &Value| v.as_u64().unwrap_or(0);
@@ -190,7 +189,7 @@ fn modelos_opencode(t: &str) -> Result<Vec<Modelo>, String> {
 /* GitHub Copilot */
 
 pub fn copilot(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
-    let editor = p.rol.tipo == Tipo::Editor;
+    let editor = p.rol.tipo.edita();
     let prompt = con_formato(&p);
     let config = std::env::var_os("COPILOT_HOME").map(PathBuf::from).unwrap_or(casa()?.join(".copilot"));
     std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
