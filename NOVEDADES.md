@@ -2,10 +2,15 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
-## 0.9.1
+## 0.10.1
 
 - **El Director te explica el resultado:** en modo Automático, cuando el equipo termina, el Director cuenta qué se hizo, qué cambió, cómo probarlo y si quedó algo pendiente. Antes lo último del chat eran las revisiones.
 - **Copiar:** cada mensaje y cada bloque de código del chat tiene un botón para copiar su texto.
+
+## 0.10.0
+
+- **Aprueba PRs o pide cambios sin salir de NexoADE:** hazlo desde el panel «PRs» o bajo la respuesta del Director cuando el equipo revisa uno. Si el equipo encontró problemas, el mensaje ya viene escrito para que lo edites. Nada se envía hasta que tú lo confirmas.
+- **El equipo revisa los PRs:** si pides «revisa el PR 3», Seguridad y Revisor lo leen a la vez y dejan su opinión en el chat. Después, el Director te dice si conviene fusionarlo. Antes lo hacía él solo.
 
 ## 0.9.0
 

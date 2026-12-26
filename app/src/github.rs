@@ -24,7 +24,7 @@ pub struct Lista { pub repo: String, pub publico: bool, pub base: String, pub pr
 #[derive(Serialize, Debug)]
 pub struct Comentario { pub autor: String, pub fecha: String, pub texto: String, /** Aprobó, pidió cambios o comentó una línea. */ pub tipo: &'static str, pub lugar: Option<String> }
 #[derive(Serialize, Debug)]
-pub struct Detalle { pub pr: Pr, pub cuerpo: String, pub choca: bool, pub ajeno: bool, pub comentarios: Vec<Comentario>, pub diff: Option<String>, pub recortado: bool }
+pub struct Detalle { pub pr: Pr, /** Último commit del PR al leerlo. */ pub cabeza: String, /** Lo abrió la persona, así que no puede aprobarlo. */ pub mio: bool, pub cuerpo: String, pub choca: bool, pub ajeno: bool, pub comentarios: Vec<Comentario>, pub diff: Option<String>, pub recortado: bool }
 
 const MAX_DIFF: usize = 1_500_000;
 const CAMPOS: &str = "number,title,author,state,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,additions,deletions,statusCheckRollup";
@@ -47,7 +47,9 @@ fn correr(mut c: Command, entrada: Option<&str>, segundos: u64) -> Result<String
         std::thread::sleep(Duration::from_millis(30));
     };
     let err = err.join().unwrap_or_default();
-    if fin.success() { Ok(sal.join().unwrap_or_default()) } else { Err(explicar(fin.code(), err.trim())) }
+    let sal = sal.join().unwrap_or_default();
+    // `gh api` deja el motivo del rechazo en la salida normal.
+    if fin.success() { Ok(sal) } else { Err(explicar(fin.code(), if sal.contains("own pull request") { &sal } else { err.trim() })) }
 }
 
 fn explicar(codigo: Option<i32>, err: &str) -> Falla {
@@ -56,6 +58,7 @@ fn explicar(codigo: Option<i32>, err: &str) -> Falla {
     if hay(&["no git remotes", "none of the git remotes", "not a git repository"]) { return Falla { tipo: "sin_repo", texto: "Este proyecto no está en GitHub.".into() }; }
     if hay(&["Could not resolve to a Repository"]) { return Falla::otra("Tu cuenta de GitHub no puede ver este repositorio, o ya no existe."); }
     if hay(&["error connecting to", "dial tcp", "no such host", "Could not resolve host"]) { return Falla::otra("No hay conexión con GitHub. Revisa tu internet e inténtalo de nuevo."); }
+    if hay(&["own pull request"]) { return Falla::otra("GitHub no deja aprobar ni pedir cambios en un PR propio. Puedes dejar un comentario."); }
     if hay(&["No commits between"]) { return Falla::otra("Esa rama no tiene cambios nuevos respecto de la rama de destino."); }
     if hay(&["non-fast-forward", "fetch first"]) { return Falla::otra("La rama en GitHub tiene commits que no están en tu equipo. Tráelos con git pull antes de subir."); }
     if hay(&["would be overwritten"]) { return Falla::otra("Tienes cambios sin commit que chocan con ese PR. Haz un commit o guárdalos aparte y vuelve a intentar."); }
@@ -95,10 +98,11 @@ pub fn lista(dir: &Path, cerrados: bool) -> Result<Lista, Falla> {
 
 pub fn detalle(dir: &Path, numero: u64) -> Result<Detalle, Falla> {
     let n = numero.to_string();
-    let (v, diff, lineas) = std::thread::scope(|s| {
+    let (v, diff, lineas, yo) = std::thread::scope(|s| {
+        let y = s.spawn(|| correr(gh(dir, &["api", "user", "--jq", ".login"]), None, 30));
         let d = s.spawn(|| correr(gh(dir, &["pr", "diff", &n, "--color", "never"]), None, 40));
         let l = s.spawn(|| correr(gh(dir, &["api", &format!("repos/{{owner}}/{{repo}}/pulls/{n}/comments?per_page=100")]), None, 30));
-        (correr(gh(dir, &["pr", "view", &n, "--json", &format!("{CAMPOS},body,mergeable,isCrossRepository,comments,reviews")]), None, 30), d.join().unwrap(), l.join().unwrap())
+        (correr(gh(dir, &["pr", "view", &n, "--json", &format!("{CAMPOS},headRefOid,body,mergeable,isCrossRepository,comments,reviews")]), None, 30), d.join().unwrap(), l.join().unwrap(), y.join().unwrap())
     });
     let v = leer(&v?)?;
     let c = |autor: &Value, fecha: &Value, t: &Value, tipo, lugar| Comentario { autor: texto(autor), fecha: texto(fecha), texto: texto(t), tipo, lugar };
@@ -116,7 +120,8 @@ pub fn detalle(dir: &Path, numero: u64) -> Result<Detalle, Falla> {
     }
     comentarios.sort_by(|a, b| a.fecha.cmp(&b.fecha));
     let (diff, recortado) = match diff { Ok(d) => { let (d, r) = recortar(d); (Some(d), r) } Err(_) => (None, false) };
-    Ok(Detalle { pr: pr(&v), cuerpo: texto(&v["body"]), choca: v["mergeable"] == "CONFLICTING", ajeno: v["isCrossRepository"] == true, comentarios, diff, recortado })
+    let mio = yo.is_ok_and(|y| !y.trim().is_empty() && v["author"]["login"] == y.trim());
+    Ok(Detalle { cabeza: texto(&v["headRefOid"]), mio, pr: pr(&v), cuerpo: texto(&v["body"]), choca: v["mergeable"] == "CONFLICTING", ajeno: v["isCrossRepository"] == true, comentarios, diff, recortado })
 }
 
 /// Un cambio enorme se corta entre archivos, nunca a mitad de uno.
@@ -156,6 +161,13 @@ fn renglon(p: &Pr) -> String {
     format!("#{} {} | {estado}, de {}, rama {} hacia {}, +{} -{}, {pruebas}{revision}, actualizado {}", p.numero, p.titulo, p.autor, p.rama, p.base, p.mas, p.menos, p.actualizado)
 }
 
+/// Un PR completo como texto: descripción, conversación y hasta `max` caracteres de sus cambios. También, el commit que se leyó.
+pub fn ficha(dir: &Path, n: u64, max: usize) -> Result<(String, String), Falla> {
+    let d = detalle(dir, n)?;
+    let dichos = d.comentarios.iter().map(|c| format!("{} ({}{}): {}", c.autor, match c.tipo { "aprobo" => "aprobó", "pidio" => "pidió cambios", _ => "comentó" }, c.lugar.as_ref().map(|l| format!(" en {l}")).unwrap_or_default(), corto(&c.texto, 1500))).collect::<Vec<_>>().join("\n");
+    Ok((format!("\n\nDetalle del PR {}{}\n\nDescripción:\n{}\n\nConversación:\n{}\n\nCambios:\n{}", renglon(&d.pr), if d.choca { ", choca con la rama de destino" } else { "" }, corto(&d.cuerpo, 6000), if dichos.is_empty() { "Nadie ha comentado".into() } else { corto(&dichos, 10_000) }, d.diff.map_or("GitHub no los entregó".into(), |x| corto(&x, max))), d.cabeza))
+}
+
 /// Lo que el director necesita para hablar de los PRs. Los agentes no entran a GitHub: NexoADE lee y se lo pasa como texto.
 pub fn para_director(dir: &Path, numeros: &[u64]) -> Result<String, Falla> {
     let (a, c) = std::thread::scope(|s| { let c = s.spawn(|| lista(dir, true)); (lista(dir, false), c.join().unwrap()) });
@@ -165,15 +177,22 @@ pub fn para_director(dir: &Path, numeros: &[u64]) -> Result<String, Falla> {
     // Si hay uno solo abierto, preguntar por «el PR» es preguntar por ese.
     let elegidos: Vec<u64> = if numeros.is_empty() && a.prs.len() == 1 { vec![a.prs[0].numero] } else { numeros.iter().copied().take(3).collect() };
     for n in &elegidos {
-        t += &match detalle(dir, *n) {
-            Err(f) => format!("\n\nPR #{n}: no se pudo leer. {}", f.texto),
-            Ok(d) => {
-                let dichos = d.comentarios.iter().map(|c| format!("{} ({}{}): {}", c.autor, match c.tipo { "aprobo" => "aprobó", "pidio" => "pidió cambios", _ => "comentó" }, c.lugar.as_ref().map(|l| format!(" en {l}")).unwrap_or_default(), corto(&c.texto, 1500))).collect::<Vec<_>>().join("\n");
-                format!("\n\nDetalle del PR {}{}\n\nDescripción:\n{}\n\nConversación:\n{}\n\nCambios:\n{}", renglon(&d.pr), if d.choca { ", choca con la rama de destino" } else { "" }, corto(&d.cuerpo, 6000), if dichos.is_empty() { "Nadie ha comentado".into() } else { corto(&dichos, 10_000) }, d.diff.map_or("GitHub no los entregó".into(), |x| corto(&x, 60_000 / elegidos.len())))
-            }
-        };
+        t += &ficha(dir, *n, 60_000 / elegidos.len()).map(|f| f.0).unwrap_or_else(|f| format!("\n\nPR #{n}: no se pudo leer. {}", f.texto));
     }
     Ok(t)
+}
+
+/// Publica la revisión de la persona. `cabeza` es el commit que vio: si el PR cambió desde entonces, no se envía nada.
+pub fn responder(dir: &Path, numero: u64, accion: &str, cuerpo: &str, cabeza: &str) -> Result<(), Falla> {
+    let evento = match accion { "aprobar" => "APPROVE", "cambios" => "REQUEST_CHANGES", "comentar" => "COMMENT", _ => return Err(Falla::otra("NexoADE no conoce esa respuesta.")) };
+    let cuerpo = cuerpo.trim();
+    if cuerpo.is_empty() && evento != "APPROVE" { return Err(Falla::otra("Escribe un mensaje para quien hizo el PR.")); }
+    let v = leer(&correr(gh(dir, &["pr", "view", &numero.to_string(), "--json", "state,headRefOid"]), None, 30)?)?;
+    if v["state"] != "OPEN" { return Err(Falla::otra("Este PR ya no está abierto.")); }
+    if cabeza.is_empty() || v["headRefOid"] != cabeza { return Err(Falla::otra("El PR tiene commits nuevos desde que se leyó. No se envió nada: míralo otra vez antes de responder.")); }
+    let datos = serde_json::json!({ "event": evento, "body": cuerpo, "commit_id": cabeza }).to_string();
+    correr(gh(dir, &["api", "--method", "POST", &format!("repos/{{owner}}/{{repo}}/pulls/{numero}/reviews"), "--input", "-"]), Some(&datos), 60).map(|_| ())
+        .map_err(|f| if f.texto.contains("tardó demasiado") { Falla::otra("GitHub no confirmó si recibió tu respuesta. Actualiza el PR y revisa la conversación antes de enviarla otra vez.") } else { f })
 }
 
 /// Cambia la carpeta de la persona a la rama del PR. Git se niega si perdería cambios sin commit.
@@ -263,6 +282,8 @@ mod pruebas_ {
         assert_eq!(explicar(Some(4), "").tipo, "sesion");
         assert_eq!(explicar(Some(1), "no git remotes found").tipo, "sin_repo");
         assert_eq!(explicar(Some(1), "algo raro").tipo, "otra");
+        assert!(explicar(Some(1), r#"{"errors":["Can not approve your own pull request"]}"#).texto.contains("PR propio"));
+        for (que, texto) in [("fusionar", "x"), ("cambios", "  "), ("comentar", "")] { assert!(responder(Path::new("/no/existe"), 1, que, texto, "a").is_err()); }
     }
 
     #[test]

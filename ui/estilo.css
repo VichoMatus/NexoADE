@@ -471,3 +471,4 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 #nuevo-pr form{display:grid;gap:14px}#nuevo-pr form>p{font-size:13.5px;overflow-wrap:anywhere}#nuevo-pr .acciones{margin:0}#nuevo-pr{overflow:auto}
 .tabla-chat{overflow-x:auto;margin:10px 0}.tabla-chat table{border-collapse:collapse;font-size:13.5px}
 .tabla-chat th,.tabla-chat td{padding:6px 14px 6px 0;border-bottom:1px solid var(--linea);text-align:left;vertical-align:top}.tabla-chat th{font-weight:500;color:var(--medio);white-space:nowrap}.tabla-chat tr:last-child td{border-bottom:0}
+.titulo-pr .acciones{flex-wrap:wrap}.responder-pr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:13.5px}
