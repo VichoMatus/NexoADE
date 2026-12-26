@@ -14,7 +14,8 @@ App de escritorio donde un equipo de agentes de IA programa contigo. Tú convers
 1. Escribes lo que necesitas y el **Director** responde. Si hay que cambiar código, arma el encargo.
 2. El **Senior** lo programa en una copia aparte (un worktree de Git), sin tocar tu carpeta.
 3. **Seguridad** y **Revisor** revisan el cambio. Si encuentran problemas, lo devuelven para corregir, hasta dos veces.
-4. Tú decides si guardarlo en una rama, descartarlo o seguir conversando.
+4. El **Director** te explica qué se hizo, cómo probarlo y si quedó algo pendiente. En modo aprender, lo explica el Tutor.
+5. Tú decides si guardarlo en una rama, descartarlo o seguir conversando.
 
 ## Qué incluye
 

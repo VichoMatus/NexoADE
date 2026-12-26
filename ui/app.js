@@ -59,14 +59,18 @@ let hiloFirma='',pegado=true;
 let altura=0;
 $('hilo').onscroll=()=>{const e=$('hilo'),y=e.scrollTop;if(!e.clientHeight)return;pegado=e.scrollHeight-y-e.clientHeight<60||pegado&&y>=altura;altura=y};
 new ResizeObserver(()=>{if(pegado)$('hilo').scrollTop=$('hilo').scrollHeight}).observe($('hilo'));
+// El mensaje como lo escribió el agente, en Markdown, con lo que se ve aparte del texto.
+function textoDe(s){const l=s.leccion,e=s.entrevista,sin=x=>x.filter(Boolean).join('\n\n');
+  if(l)return sin(['# '+l.titulo,l.resumen,...l.pasos.map(p=>`**${p.agente}:** ${p.que} ${p.porque}`),...l.codigo.map(c=>`${c.archivo}\n\`\`\`\n${c.codigo}\n\`\`\`\n${c.explicacion}`),...l.conceptos.map(c=>`**${c.nombre}:** ${c.explicacion}`)]);
+  return e?sin([s.texto,e.plan||e.preguntas.map((q,i)=>`${i+1}. ${q.pregunta}`).join('\n')]):s.texto}
 function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classList.toggle('vacio',!m);$('saludo').hidden=!!m;
   if(!m){$('saludo').replaceChildren(...(proyecto?['¿Qué construimos en ',h('strong',{},nombreDe(proyecto)),'?']:['Abre un proyecto para empezar']));return}
   const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
   const f=[m.id,m.mensajes.length,m.estado,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;if(!hiloFirma.startsWith(m.id)){pegado=true;altura=0}hiloFirma=f;
   const largo=s=>s?.leccion||s?.entrevista;
-  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
-    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto));
-    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':''),s.leccion?leccion(s.leccion,m.id+'/'+i):documento(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
+  e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'));
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):documento(s.texto),s.entrevista?entrevista(m,s.entrevista,i):null)}),
     ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
   // Una explicación o un plan se leen desde el principio, no desde el final.
   if(pegado){const u=e.lastElementChild;if(largo(m.mensajes.at(-1))&&!v.length&&u.offsetHeight>e.clientHeight-60){pegado=false;altura=1e9;e.scrollTop=u.offsetTop-e.offsetTop-16}else e.scrollTop=e.scrollHeight}}
@@ -90,7 +94,7 @@ const celdas=l=>{const r=[''];let cod=false;for(let i=0,t=l.trim().replace(/^\|/
 function tabla(l){const ls=l.split('\n'),i=ls.findIndex((x,j)=>j&&ls[j-1].includes('|')&&/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(x)&&celdas(x).length===celdas(ls[j-1]).length&&x.includes('|'));if(i<1)return null;
   let f=i+1;while(f<ls.length&&ls[f].includes('|'))f++;const lado=celdas(ls[i]).map(c=>/^-+:$/.test(c)?'text-align:right':/^:-+:$/.test(c)?'text-align:center':''),fila=(x,t)=>{const c=celdas(x);return h('tr',{},...lado.map((s,j)=>h(t,{style:s},...linea(c[j]||''))))};
   return[...documento(ls.slice(0,i-1).join('\n')),h('div',{className:'tabla-chat'},h('table',{},h('thead',{},fila(ls[i-1],'th')),h('tbody',{},...ls.slice(i+1,f).map(x=>fila(x,'td'))))),...documento(ls.slice(f).join('\n'))]}
-const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[h('pre',{},b.trimEnd())]:b.split(/\n[ \t]*\n|\n(?=[ \t]*(?:#{1,6}\s|[-*]\s|\d+[.)]\s|-{3,}[ \t]*(?:\n|$)))|(?<=^[ \t]*(?:#{1,6}\s.*|-{3,}[ \t]*))\n/m).filter(l=>l.trim()).flatMap(l=>{const tb=tabla(l);if(tb)return tb;const c=l.match(/^\s*#{1,6}\s+([\s\S]*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+([\s\S]*)/);
+const documento=t=>t.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).flatMap((b,i)=>i%2?[bloque(b.trimEnd())]:b.split(/\n[ \t]*\n|\n(?=[ \t]*(?:#{1,6}\s|[-*]\s|\d+[.)]\s|-{3,}[ \t]*(?:\n|$)))|(?<=^[ \t]*(?:#{1,6}\s.*|-{3,}[ \t]*))\n/m).filter(l=>l.trim()).flatMap(l=>{const tb=tabla(l);if(tb)return tb;const c=l.match(/^\s*#{1,6}\s+([\s\S]*)/),v=l.match(/^(\s*)([-*]|\d+[.)])\s+([\s\S]*)/);
   return /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)?h('hr'):c?h('h3',{},linea(c[1])):v?h('div',{className:'vineta',style:`margin-left:${Math.min(v[1].length,6)*8}px`},h('span',{},/\d/.test(v[2])?v[2]:'•'),h('p',{},linea(v[3].replace(/\n\s+/g,'\n')))):h('p',{},linea(l.trim()))}));
 
 /* Explicaciones del Tutor */
@@ -98,7 +102,7 @@ function leccion(l,k){const q=l.pregunta,marcar=()=>{const n=respuestas[k];op.fo
   const nota=h('p',{role:'status'}),op=q.opciones.map((o,i)=>h('button',{type:'button',onclick:()=>{respuestas[k]=i;marcar()}},...linea(o)));marcar();
   return h('div',{className:'leccion'},h('h2',{},l.titulo),documento(l.resumen),l.diagrama.nodos.length?diagrama(l.diagrama):null,
     l.pasos.length?[h('h3',{},'Qué hizo cada agente'),h('ul',{className:'pasos'},...l.pasos.map(p=>{const r=roles.find(r=>r.nombre===p.agente);return h('li',{c:r?.color||'cian'},h('span',{className:'punto'}),h('div',{},h('strong',{},p.agente),h('p',{},...linea(p.que)),h('p',{className:'tenue'},...linea(p.porque))))}))]:null,
-    l.codigo.length?[h('h3',{},'El código clave'),...l.codigo.map(c=>h('figure',{},h('figcaption',{},c.archivo),h('pre',{},c.codigo),h('p',{},...linea(c.explicacion))))]:null,
+    l.codigo.length?[h('h3',{},'El código clave'),...l.codigo.map(c=>h('figure',{},h('figcaption',{},c.archivo),bloque(c.codigo),h('p',{},...linea(c.explicacion))))]:null,
     l.conceptos.length?[h('h3',{},'Para llevarte'),h('dl',{},...l.conceptos.flatMap(c=>[h('dt',{},...linea(c.nombre)),h('dd',{},...linea(c.explicacion))]))]:null,
     op.length?[h('h3',{},'¿Quedó claro?'),h('p',{},...linea(q.enunciado)),h('div',{className:'quiz'},...op),nota]:null)}
 function s(tag,props,...hijos){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);e.append(...hijos);return e}

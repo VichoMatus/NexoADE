@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.9.1
+
+- **El Director te explica el resultado:** en modo Automático, cuando el equipo termina, el Director cuenta qué se hizo, qué cambió, cómo probarlo y si quedó algo pendiente. Antes lo último del chat eran las revisiones.
+- **Copiar:** cada mensaje y cada bloque de código del chat tiene un botón para copiar su texto.
+
 ## 0.9.0
 
 - **Agente Consultor:** busca en internet cuando el Director necesita un dato actual, o cuando le pides averiguar algo. Trae un resumen con sus fuentes. Usa modelos de Claude o Codex, y puedes sacarlo en «Equipo».

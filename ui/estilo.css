@@ -70,11 +70,21 @@ main.vacio #hilo{display:none}
 .msj header{display:flex;align-items:center;gap:8px;font-weight:500;margin-bottom:4px}
 .msj.alerta header{color:var(--c)}
 .msj.yo{display:flex;justify-content:flex-end}
-.msj.yo p{background:var(--activo);border-radius:16px;padding:9px 15px;max-width:85%}
+.msj.yo p{background:var(--activo);border-radius:16px;padding:9px 15px;max-width:min(85%,100% - 32px)}
 .msj.sistema{color:var(--tenue)}
 .msj.sistema.alerta{color:var(--c-coral)}
 code{font:12.5px var(--codigo);background:var(--activo);border-radius:4px;padding:1.5px 5px}
 .msj pre{font:12.5px/1.6 var(--codigo);background:var(--alza);border-radius:9px;padding:10px 13px;overflow:auto;margin:10px 0}
+.copiar{padding:5px;color:var(--tenue);opacity:.55}
+.copiar:is(:hover,:focus-visible){opacity:1;color:var(--texto)}
+.copiar svg{width:14px;height:14px}
+.msj header .copiar{margin:-4px 0 -4px auto}
+.msj.yo>.copiar{align-self:flex-end;margin:0 4px 5px 0}
+.msj.sistema{position:relative;padding-right:34px}
+.msj.sistema>.copiar{position:absolute;top:-2px;right:0}
+.bloque{position:relative}
+.bloque pre{padding-right:40px}
+.bloque .copiar{position:absolute;top:5px;right:5px;background:var(--alza)}
 .trabajando{display:grid;gap:4px}
 .trabajando button{display:flex;align-items:center;gap:9px;text-align:left;margin-left:-10px;color:var(--medio);min-width:0}
 .trabajando span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
