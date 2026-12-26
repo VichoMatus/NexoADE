@@ -16,10 +16,44 @@ pub const CACHES: [&str; 11] = [".cache", ".cargo/registry", ".cargo/git", ".npm
 const OCULTAS: [&str; 16] = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".config/gh", ".config/gcloud", ".config/google-chrome", ".mozilla", ".local/share/keyrings", ".local/share/opencode"];
 const ARCHIVOS: [&str; 4] = [".netrc", ".git-credentials", ".claude.json", ".pgpass"];
 
+/// Programas que suelen quedar en tu carpeta personal. Una app abierta desde el menú no siempre los tiene en el PATH.
+const PROPIOS: [&str; 5] = [".cargo/bin", ".bun/bin", ".deno/bin", "go/bin", ".local/bin"];
+/// Carpetas donde cada programa guarda lo que descarga.
+const DESCARGAS: [(&str, &[&str]); 7] = [("cargo", &[".cargo/registry", ".cargo/git"]), ("npm", &[".npm"]), ("pnpm", &[".local/share/pnpm"]), ("bun", &[".bun/install/cache"]), ("go", &["go/pkg"]), ("gradle", &[".gradle"]), ("mvn", &[".m2"])];
+
+fn rutas(casa: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for d in PROPIOS.iter().map(|d| casa.join(d)) { if d.is_dir() && !v.contains(&d) { v.push(d); } }
+    v
+}
+fn instalado(programa: &str, casa: &Path) -> bool { rutas(casa).iter().any(|d| d.join(programa).is_file()) }
+/// En un equipo donde nunca se descargó una dependencia faltan estas carpetas, y dentro de la caja ya no se pueden crear.
+pub fn preparar_caches(casa: &Path) {
+    for (p, ds) in DESCARGAS { if instalado(p, casa) { for d in ds { let _ = std::fs::create_dir_all(casa.join(d)); } } }
+}
+
+/// El comando que mejor comprueba este proyecto, según sus archivos.
+pub fn sugerir(dir: &Path) -> Option<String> {
+    let casa = PathBuf::from(std::env::var_os("HOME")?);
+    let (programa, orden) = comando(dir)?;
+    instalado(programa, &casa).then_some(orden)
+}
+fn comando(dir: &Path) -> Option<(&'static str, String)> {
+    let hay = |f: &str| dir.join(f).is_file();
+    if hay("Cargo.toml") { return Some(("cargo", "cargo test".into())); }
+    if hay("go.mod") { return Some(("go", "go test ./...".into())); }
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("package.json")).ok()?).ok()?;
+    let guion = |k: &str| v["scripts"][k].as_str().filter(|s| !s.contains("no test specified"));
+    let que = ["test", "build"].into_iter().find(|k| guion(k).is_some())?;
+    let (programa, instala) = if hay("pnpm-lock.yaml") { ("pnpm", "pnpm install --frozen-lockfile") } else if hay("yarn.lock") { ("yarn", "yarn install") } else if hay("bun.lock") || hay("bun.lockb") { ("bun", "bun install") } else if hay("package-lock.json") { ("npm", "npm ci") } else { ("npm", "npm install") };
+    Some((programa, format!("{instala} && {programa} run {que}")))
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Resultado { pub paso: bool, pub salida: String }
 
 pub fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
+    preparar_caches(casa);
     let mut c = Command::new("bwrap");
     c.args(["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
     // Sin esto no se podrían descargar dependencias.
@@ -30,6 +64,7 @@ pub fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
     if datos.is_dir() { c.arg("--tmpfs").arg(datos); }
     c.arg("--ro-bind").arg(repo).arg(repo).arg("--bind").arg(dir).arg(dir).arg("--chdir").arg(dir);
     c.args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--setenv", "CI", "1", "--setenv", "NO_COLOR", "1"]);
+    if let Ok(p) = std::env::join_paths(rutas(casa)) { c.env("PATH", p); }
     for (k, _) in std::env::vars_os() {
         if k.to_str().is_none_or(|k| ["TOKEN", "SECRET", "API_KEY", "PASSWORD"].iter().any(|x| k.to_uppercase().contains(x))) { c.env_remove(k); }
     }
@@ -98,6 +133,31 @@ pub fn ultimo(t: &str) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn sugiere_segun_el_proyecto() {
+        let d = std::env::temp_dir().join(format!("nexoade-sugerir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let pone = |f: &str, t: &str| std::fs::write(d.join(f), t).unwrap();
+        assert_eq!(comando(&d), None);
+        pone("package.json", r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#);
+        assert_eq!(comando(&d), None);
+        pone("package.json", r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1","build":"vite build"}}"#);
+        assert_eq!(comando(&d).unwrap().1, "npm install && npm run build");
+        pone("package.json", r#"{"scripts":{"test":"vitest run","build":"vite build"}}"#);
+        pone("pnpm-lock.yaml", "");
+        assert_eq!(comando(&d).unwrap(), ("pnpm", "pnpm install --frozen-lockfile && pnpm run test".into()));
+        pone("Cargo.toml", "");
+        assert_eq!(comando(&d).unwrap().1, "cargo test");
+        // Con Rust recién instalado: aparece su carpeta en el PATH y se crea dónde guardar las descargas.
+        let casa = d.join("casa");
+        std::fs::create_dir_all(casa.join(".cargo/bin")).unwrap();
+        std::fs::write(casa.join(".cargo/bin/cargo"), "").unwrap();
+        preparar_caches(&casa);
+        assert!(rutas(&casa).contains(&casa.join(".cargo/bin")) && casa.join(".cargo/registry").is_dir() && casa.join(".cargo/git").is_dir());
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     #[test]
     fn corre_en_una_caja() {

@@ -289,6 +289,8 @@ fn guardar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?
 #[tauri::command(async)]
 fn descartar(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.descartar() }
 #[tauri::command(async)]
+fn comando_sugerido(proyecto: String) -> Option<String> { prueba::sugerir(Path::new(&proyecto)) }
+#[tauri::command(async)]
 fn pendientes(app: State<App>, id: String) -> Result<Vec<(String, String)>, String> { nucleo::pendientes(Path::new(&app.buscar(&id)?.foto().repo)) }
 #[tauri::command(async)]
 fn guardar_mios(app: State<App>, id: String, titulo: String) -> Result<(), String> { app.buscar(&id)?.guardar_mios(&titulo) }
@@ -440,7 +442,7 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

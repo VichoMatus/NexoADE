@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.15.0
+
+- **NexoADE compila y prueba por ti:** cuando el equipo termina, te ofrece correr las pruebas del proyecto, como `cargo test`, y dejarlas activas para cada cambio. Si fallan, el equipo recibe el error y lo corrige. Puedes cambiar el comando ahí mismo o en las opciones del proyecto, en «Revisión y fotos».
+- **Funciona aunque Rust, Node o Go estén recién instalados:** antes, la comprobación fallaba si nunca habías descargado una dependencia.
+- **El Director conoce mejor a NexoADE:** ya no te manda a la terminal por algo que la app hace sola.
+
 ## 0.14.2
 
 - **Lee tranquilo mientras el equipo trabaja:** si subes, aunque sea un poco, el chat y el panel de Agentes se quedan donde estás. «Ir a lo último» te devuelve al final cuando quieras.

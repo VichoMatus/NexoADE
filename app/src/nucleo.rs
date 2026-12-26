@@ -742,7 +742,8 @@ impl Corrida {
         self.pasar(&director.id, &editor.id);
         // El intento del Junior no le quita correcciones al Senior.
         let ultima = MAX_VUELTAS + (editor.tipo == Tipo::Junior) as usize;
-        let original = format!("Mensaje de la persona a cargo:\n{pedido}\n\nEncargo del director:\n{encargo}{plan}\n\nAl terminar, resume en un máximo de tres frases qué cambiaste y qué conviene probar. Si tomaste un atajo o dejaste algo sin comprobar, dilo en una línea aparte que empiece con «Pendiente:».");
+        let comprueba = match m.proyecto.verificar.trim() { "" => String::new(), v => format!("\n\nCuando termines, NexoADE correrá `{v}` y te devolverá el error si falla. No lo corras tú ni lo dejes como pendiente.") };
+        let original = format!("Mensaje de la persona a cargo:\n{pedido}\n\nEncargo del director:\n{encargo}{plan}{comprueba}\n\nAl terminar, resume en un máximo de tres frases qué cambiaste y qué conviene probar. Si tomaste un atajo o dejaste algo sin comprobar, dilo en una línea aparte que empiece con «Pendiente:».");
         // Un solo intento: insistir con quien no pudo suele costar más que pasarlo a tiempo.
         let escalar = |motivo: &str, detalle: &str| {
             let j = junior.map_or("Junior", |j| j.nombre.as_str());
@@ -786,7 +787,8 @@ impl Corrida {
                     continue;
                 }
             }
-            let (comun, ciego) = (prompt_control(pedido, &diff), AtomicBool::new(false));
+            let comprobado = match m.proyecto.verificar.trim() { "" => String::new(), _ if sin_verificar => String::new(), v => format!("\n\nNexoADE ya corrió `{v}` sobre este cambio y terminó bien: no digas que falta ejecutarlo.") };
+            let (comun, ciego) = (prompt_control(pedido, &diff) + &comprobado, AtomicBool::new(false));
             let mut revisiones: Vec<(&Rol, String, Value)> = controles.iter().map(|c| (*c, comun.clone(), esquema_control())).collect();
             if let (Some(p), Mirada::Fotos(que)) = (probador, &mirada) { revisiones.push((p, prompt_probador(pedido, que, &diff), esquema_probador())); }
             if revisiones.is_empty() { return Ok(true); }
@@ -1025,7 +1027,12 @@ fn rama_previa(m: &Mision, head: &str) -> Option<String> {
 }
 
 fn prompt_director(m: &Mision, director: &str) -> String {
-    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.\n\nNi tú ni el equipo ejecutan comandos, pero no mandes a la persona a la terminal por lo que NexoADE ya resuelve. Si tiene cambios sin commit, delega igual: NexoADE le ofrecerá guardarlos con un botón antes de empezar. El trabajo terminado se guarda con «Guardar en rama» y se sube con «Crear PR». Las pruebas o la compilación corren solas después de cada cambio si su comando está en las opciones del proyecto, en «Revisión y fotos».");
+    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.\n\nNi tú ni el equipo ejecutan comandos, pero no mandes a la persona a la terminal por lo que NexoADE ya resuelve. Si tiene cambios sin commit, delega igual: NexoADE le ofrecerá guardarlos con un botón antes de empezar. El trabajo terminado se guarda con «Guardar en rama» y se sube con «Crear PR». El equipo trabaja en una copia del proyecto, que recibe sola cada commit nuevo de la persona, y no necesita escribir en su carpeta.");
+    p += &match (m.proyecto.verificar.trim(), prueba::sugerir(Path::new(&m.repo))) {
+        ("", Some(s)) => format!(" Todavía nadie comprueba los cambios de este proyecto con un comando. NexoADE puede correr `{s}` después de cada uno y devolver el trabajo si falla: se activa en las opciones del proyecto, en «Revisión y fotos», o con el botón que aparece cuando el equipo termina."),
+        ("", None) => " NexoADE puede correr un comando después de cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. La persona lo escribe en las opciones del proyecto, en «Revisión y fotos».".into(),
+        (v, _) => format!(" Después de cada cambio, NexoADE corre `{v}` y devuelve el trabajo si falla: no le pidas a la persona que lo haga, ni digas que falta comprobarlo. Si pide solo comprobar, delega: también corre sobre lo que el equipo ya hizo."),
+    };
     if let Some(w) = &m.worktree { p += &format!("\n\nEl trabajo del equipo que aún no se guarda está en {w}"); }
     p + "\n\n" + &conversacion(m, director)
 }

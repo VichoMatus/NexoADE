@@ -68,6 +68,7 @@ pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result
     // La versión 2 deja un servicio abierto fuera de la caja. Con su clave, que está aquí y en XDG_STATE_HOME, un agente podría pedirle que actúe por él.
     if v2 { for f in claves_servicio(&config) { c.args(["--ro-bind", "/dev/null"]).arg(f); } }
     if editor {
+        crate::prueba::preparar_caches(&casa);
         for d in LENGUAJES { let d = casa.join(d); c.arg("--ro-bind-try").arg(&d).arg(&d); }
         for d in crate::prueba::CACHES.iter().filter(|d| **d != ".cache") { let d = casa.join(d); c.arg("--bind-try").arg(&d).arg(&d); }
     }
