@@ -1,5 +1,5 @@
 //! opencode y GitHub Copilot. Los dos corren en la caja de `motor`, así que el sistema limita lo que pueden tocar.
-use crate::motor::{caja_base, consultar, corto, en_path, es_json, eventos, presentar, relativa, sin_respuesta, Control, Llavero, Modelo, Pedido, Respuesta};
+use crate::motor::{caja_base, consultar, corto, ejecuto, en_path, es_json, eventos, presentar, relativa, sin_respuesta, Control, Llavero, Modelo, Pedido, Respuesta};
 use crate::uso::Uso;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -97,6 +97,7 @@ pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result
             Some("text") => { let t = q["text"].as_str().unwrap_or("").trim(); if !t.is_empty() { if !es_json(t) { accion(t.into()); } if !r.texto.is_empty() { r.texto += "\n\n"; } r.texto += t; } }
             // Si falló, no hizo lo que dice.
             Some("tool_use") if q["state"]["status"] == "error" => {}
+            Some("tool_use") if q["tool"] == "bash" => accion(ejecuto(q["state"]["input"]["command"].as_str().unwrap_or("un comando"), q["state"]["metadata"]["exit"].as_i64())),
             Some("tool_use") => accion(accion_de(q["tool"].as_str().unwrap_or(""), &q["state"]["input"], p.dir)),
             Some("step_finish") => { let u = uso_opencode(&q["tokens"]); r.uso.entrada += u.entrada; r.uso.cache += u.cache; r.uso.salida += u.salida; }
             Some("error") => fallo = Some(["/data/message", "/message", "/name"].iter().find_map(|r| v["error"].pointer(r)?.as_str()).unwrap_or("opencode falló.").to_string()),

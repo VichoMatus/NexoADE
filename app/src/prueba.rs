@@ -50,7 +50,28 @@ fn comando(dir: &Path) -> Option<(&'static str, String)> {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Resultado { pub paso: bool, pub salida: String }
+pub struct Resultado { pub paso: bool, pub salida: String, pub avisos: Vec<Aviso> }
+/// Una advertencia del compilador, con el lugar que señala.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Aviso { pub archivo: String, pub linea: usize, pub texto: String }
+
+/// Las advertencias de Rust (`warning: …` y, debajo, `--> archivo:línea:columna`) y las de los compiladores que ponen todo en un renglón.
+fn avisos(t: &str, dir: &Path) -> Vec<Aviso> {
+    let lugar = |s: &str| -> Option<(String, usize)> {
+        let mut p = s.trim().rsplitn(3, ':');
+        let (_col, linea, archivo) = (p.next()?.trim().parse::<usize>().ok()?, p.next()?.parse().ok()?, p.next()?);
+        Some((archivo.strip_prefix(&format!("{}/", dir.display())).unwrap_or(archivo).trim_start_matches("./").to_string(), linea))
+    };
+    let (mut v, mut texto): (Vec<Aviso>, Option<String>) = (vec![], None);
+    for l in t.lines() {
+        let hallado = if let Some(r) = l.trim_start().strip_prefix("--> ") { texto.take().and_then(|x| Some((lugar(r)?, x))) }
+            else if l.starts_with("warning: ") || l.starts_with("warning[") { texto = l.split_once(": ").map(|x| x.1.trim().to_string()); None }
+            else if l.starts_with("error") { texto = None; None }
+            else { l.split_once(": warning: ").and_then(|(r, x)| Some((lugar(r)?, x.trim().to_string()))) };
+        if let Some(((archivo, linea), texto)) = hallado { let a = Aviso { archivo, linea, texto }; if !v.contains(&a) { v.push(a); } }
+    }
+    v
+}
 
 pub fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
     preparar_caches(casa);
@@ -59,6 +80,8 @@ pub fn caja(dir: &Path, repo: &Path, datos: &Path, casa: &Path) -> Command {
     // Sin esto no se podrían descargar dependencias.
     for r in ["/run/systemd/resolve", "/run/NetworkManager"] { c.args(["--ro-bind-try", r, r]); }
     for d in CACHES { let d = casa.join(d); c.arg("--bind-try").arg(&d).arg(&d); }
+    // Hay quienes guardan las descargas de Rust en otra carpeta.
+    if let Some(h) = std::env::var_os("CARGO_HOME").map(PathBuf::from).filter(|h| h.is_absolute()) { for d in ["registry", "git"] { let d = h.join(d); let _ = std::fs::create_dir_all(&d); c.arg("--bind-try").arg(&d).arg(&d); } }
     for d in OCULTAS.iter().map(|d| casa.join(d)).filter(|d| d.is_dir()) { c.arg("--tmpfs").arg(d); }
     for f in ARCHIVOS.iter().map(|f| casa.join(f)).filter(|f| f.is_file()) { c.args(["--ro-bind", "/dev/null"]).arg(f); }
     if datos.is_dir() { c.arg("--tmpfs").arg(datos); }
@@ -93,7 +116,7 @@ pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Cont
     let lector = std::thread::spawn(move || {
         let (mut v, mut b) = (Vec::new(), [0; 8192]);
         // Interesa el final, que es donde los programas resumen los errores.
-        while let Ok(n @ 1..) = salida.read(&mut b) { v.extend_from_slice(&b[..n]); if v.len() > FINAL * 8 { v.drain(..v.len() - FINAL * 4); } }
+        while let Ok(n @ 1..) = salida.read(&mut b) { v.extend_from_slice(&b[..n]); if v.len() > 800_000 { v.drain(..400_000); } }
         v
     });
     let caja = std::thread::spawn(move || { let mut s = String::new(); let _ = errores.read_to_string(&mut s); s });
@@ -103,7 +126,8 @@ pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Cont
         if t.elapsed() > MAX { matar(&h); break None; }
         std::thread::sleep(Duration::from_millis(40));
     };
-    let salida = ultimo(&String::from_utf8_lossy(&lector.join().unwrap_or_default()));
+    let todo = limpio(&String::from_utf8_lossy(&lector.join().unwrap_or_default()));
+    let (salida, avisos) = (ultimo(&todo), avisos(&todo, dir));
     let error_caja = caja.join().unwrap_or_default();
     // Lo que genere el comando no es parte del cambio y no debe terminar en el commit.
     for f in sueltos(dir).difference(&antes) { let _ = std::fs::remove_file(f); }
@@ -111,19 +135,24 @@ pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Cont
     if error_caja.contains("bwrap:") { return Err(format!("No se pudo preparar la verificación. {}", error_caja.trim())); }
     match codigo {
         Some(127 | 126) => Err(format!("El comando no se pudo ejecutar.\n{salida}")),
-        Some(c) => Ok(Resultado { paso: c == 0, salida }),
-        None if t.elapsed() > MAX => Ok(Resultado { paso: false, salida: format!("{salida}\nSe detuvo porque tardó más de 10 minutos.") }),
-        None => Ok(Resultado { paso: false, salida: format!("{salida}\nEl comando se cerró de forma inesperada.") }),
+        Some(c) => Ok(Resultado { paso: c == 0, salida, avisos }),
+        None if t.elapsed() > MAX => Ok(Resultado { paso: false, salida: format!("{salida}\nSe detuvo porque tardó más de 10 minutos."), avisos: vec![] }),
+        None => Ok(Resultado { paso: false, salida: format!("{salida}\nEl comando se cerró de forma inesperada."), avisos: vec![] }),
     }
 }
 
-/// Final del texto, sin los códigos de color de la terminal.
-pub fn ultimo(t: &str) -> String {
+/// Sin los códigos de color de la terminal.
+fn limpio(t: &str) -> String {
     let (mut s, mut c) = (String::new(), t.chars().peekable());
     while let Some(x) = c.next() {
         if x == '\u{1b}' { if c.peek() == Some(&'[') { c.next(); while c.next().is_some_and(|x| !x.is_ascii_alphabetic()) {} } }
         else if x == '\n' || x == '\t' || !x.is_control() { s.push(x); }
     }
+    s
+}
+/// Final del texto, sin los códigos de color.
+pub fn ultimo(t: &str) -> String {
+    let s = limpio(t);
     let s = s.trim();
     let mut i = s.len().saturating_sub(FINAL);
     while !s.is_char_boundary(i) { i += 1; }
@@ -160,6 +189,13 @@ mod pruebas {
     }
 
     #[test]
+    fn reconoce_avisos_del_compilador() {
+        let t = "warning: function `hud` is never used\n  --> src/overlay.rs:12:4\n   |\nwarning: `x` (bin \"x\") generated 1 warning\nerror[E0308]: mismatched types\n --> src/main.rs:3:1\n/p/a.c:7:2: warning: unused variable\nwarning: function `hud` is never used\n  --> src/overlay.rs:12:4\n";
+        let a = |archivo: &str, linea, texto: &str| Aviso { archivo: archivo.into(), linea, texto: texto.into() };
+        assert_eq!(avisos(t, Path::new("/p")), [a("src/overlay.rs", 12, "function `hud` is never used"), a("a.c", 7, "unused variable")]);
+    }
+
+    #[test]
     fn corre_en_una_caja() {
         if sin_cajas() { return; }
         if en_path("bwrap").is_none() { return; }
@@ -170,7 +206,7 @@ mod pruebas {
         git(&dir, &["init", "-q"]).unwrap();
         for f in [dir.join("mio.txt"), datos.join("clave.json"), repo.join("a.txt")] { std::fs::write(f, "x").unwrap(); }
         let c = |orden: &str| correr(orden, &dir, &repo, &datos, &Control::default());
-        assert_eq!(c("printf '\\033[31mrojo\\033[0m\\n'; echo mal >&2; exit 3").unwrap(), Resultado { paso: false, salida: "rojo\nmal".into() });
+        assert_eq!(c("printf '\\033[31mrojo\\033[0m\\n'; echo mal >&2; exit 3").unwrap(), Resultado { paso: false, salida: "rojo\nmal".into(), avisos: vec![] });
         assert!(c("test -f mio.txt && test -f ../../repo/a.txt && echo z > generado.txt").unwrap().paso);
         assert!(dir.join("mio.txt").exists() && !dir.join("generado.txt").exists(), "lo generado no queda en el cambio");
         assert!(!c("cat ../clave.json").unwrap().paso, "no ve los datos de la app");

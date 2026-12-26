@@ -2,6 +2,15 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.17.0
+
+- **Los revisores saben qué se acordó:** reciben lo que encargó el Director y tus mensajes anteriores, no solo el último. Así no devuelven algo que tú pediste.
+- **Las objeciones necesitan respaldo:** quien revisa no puede bloquear por algo que solo recuerda. Puede leer el código de las dependencias de Rust, ve qué comandos se ejecutaron y conoce la respuesta de quien programó.
+- **Un modelo ya no revisa su propio trabajo:** si a alguien se le acaban los tokens, su relevo es distinto de quien está al otro lado de la revisión. Si no queda otro, NexoADE te avisa.
+- **Advertencias nuevas del compilador:** si aparecen en líneas que cambió el equipo, vuelven a corregirse aunque las pruebas pasen.
+- **El Director ve lo que pasó de verdad:** los comandos ejecutados con su resultado, quién puede ejecutarlos, y el registro de tu app mientras sigue abierta con «Probar».
+- **«Probar» muestra el comando** con el que se abrió la app.
+
 ## 0.16.2
 
 - **«Probar» abre el programa correcto:** si un programa del proyecto es el que muestra la interfaz de quickshell, NexoADE sugiere ese. Antes la interfaz podía quedar cargada sin aparecer.

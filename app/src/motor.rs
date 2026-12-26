@@ -308,12 +308,16 @@ fn uso_codex(u: &Value) -> Uso {
     Uso { entrada: n("input_tokens").saturating_sub(n("cached_input_tokens")), cache: n("cached_input_tokens"), salida: n("output_tokens") }
 }
 
+/// El código de salida lo informa el programa, no el modelo.
+pub fn ejecuto(orden: &str, codigo: Option<i64>) -> String { format!("Ejecutó `{}`{}", corto(orden), match codigo { Some(0) => " y terminó bien".to_string(), Some(c) => format!(" y falló con el código {c}"), None => String::new() }) }
+/// Los que dejan que quien programa ejecute comandos, siempre dentro de una caja.
+pub fn ejecuta(motor: &str) -> bool { matches!(motor, "codex" | "opencode") }
 pub fn corto(s: &str) -> String { let l = s.lines().next().unwrap_or("").replace('`', "'"); if l.chars().count() > 140 { l.chars().take(140).collect::<String>() + "…" } else { l } }
 
 fn acciones_codex(i: &Value, dir: &Path) -> Vec<String> {
     match i["type"].as_str() {
         Some("agent_message") => i["text"].as_str().map(str::trim).filter(|t| !t.is_empty() && !es_json(t)).map(Into::into).into_iter().collect(),
-        Some("command_execution") => vec![format!("Ejecutó `{}`", corto(i["command"].as_str().unwrap_or("")))],
+        Some("command_execution") => vec![ejecuto(i["command"].as_str().unwrap_or(""), i["exit_code"].as_i64())],
         Some("web_search") => match (i["query"].as_str().filter(|q| !q.is_empty()), i["results"][0]["url"].as_str()) { (Some(q), _) => vec![format!("Buscó en internet `{}`", corto(q))], (None, Some(u)) => vec![format!("Abrió `{}`", corto(u))], _ => vec![] },
         Some("file_change") => i["changes"].as_array().into_iter().flatten().map(|c| {
             let v = match c["kind"].as_str() { Some("add") => "Escribió", Some("delete") => "Borró", _ => "Editó" };

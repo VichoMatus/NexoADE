@@ -303,7 +303,7 @@ fn probar(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<()
     if m.estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
     let dir = m.worktree.ok_or("Este chat no tiene cambios para probar.")?;
     if app.probando.tiene(&id) { return Err("La app ya está abierta.".into()); }
-    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true }));
+    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden }));
     let marca = format!("{id}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
     let r = app.probando.abrir(&id, &marca, &orden, Path::new(&dir), &app.datos.join(format!("prueba-{marca}.log")));
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": false }));
