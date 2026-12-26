@@ -1,10 +1,3 @@
-
-
-
-
-
-https://github.com/user-attachments/assets/9bb69966-264d-47ff-b3bc-094d72269481
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="logo/nexoade-blanco.svg">
   <img src="logo/nexoade.svg" width="96" alt="Logo de NexoADE">
@@ -14,9 +7,9 @@ https://github.com/user-attachments/assets/9bb69966-264d-47ff-b3bc-094d72269481
 
 App de escritorio donde un equipo de agentes de IA programa contigo. Tú conversas con un Director, y él reparte el trabajo.
 
-[![Video de presentación: el equipo programa, revisa y explica un cambio, y un recorrido por las funciones](video/presentacion.webp)]
+https://github.com/user-attachments/assets/9bb69966-264d-47ff-b3bc-094d72269481
 
-El video usa la interfaz real con datos de ejemplo. Haz clic para verlo con música y en mejor calidad.
+El video usa la interfaz real con datos de ejemplo. Parte en silencio: activa el sonido para oír la música.
 
 ## Cómo funciona
 
