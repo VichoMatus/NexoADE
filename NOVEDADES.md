@@ -7,6 +7,8 @@ Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra l
 - **El equipo ve tu app web:** el nuevo agente Probador la abre después de cada cambio, le saca fotos como se ve en computador y en celular, y devuelve el trabajo si algo quedó mal puesto, cortado o distinto de lo que pediste. Las fotos quedan en el chat.
 - **Cómo activarlo:** en las opciones del proyecto, escribe el comando que abre la app y su dirección. Por ahora mira solo esa página, sin hacer clics.
 - **Tu pantalla no se fotografía:** usa un navegador oculto con un perfil vacío, sin tus sesiones. Las fotos se envían al modelo que elijas para el Probador.
+- **Sal con Esc:** los ajustes y las demás pantallas se cierran con la tecla Esc o con el botón ✕. Si tienes cambios sin guardar, la app te pregunta antes.
+- **Ajustes por apartados:** los de la app y los de cada proyecto ahora están separados por tema.
 
 ## 0.10.1
 

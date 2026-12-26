@@ -190,6 +190,20 @@ select:hover{border-color:#4a4a4a}
 /* Pantallas */
 #pantalla{flex:1;overflow:auto;padding:7vh 24px 48px}
 #pantalla>div{max-width:560px;margin:0 auto;display:grid;gap:8px}
+#pantalla .cerrar{position:sticky;top:-3vh;z-index:2;justify-self:end;display:flex;align-items:center;gap:8px;margin-bottom:-39px;color:var(--medio);background:var(--fondo)}
+#pantalla .cerrar:hover{background:var(--activo);color:var(--texto)}
+kbd{font:11px var(--codigo);color:var(--tenue);border:1px solid var(--linea);border-radius:5px;padding:1px 5px}
+#pantalla>div:has(>.apartados,>form>.apartados){max-width:780px}
+.apartados{display:grid;grid-template-columns:170px minmax(0,1fr);gap:36px;margin-top:20px}
+#pantalla form>.apartados{margin-top:0}
+.apartados>nav{display:grid;gap:2px;align-content:start;margin-left:-10px}
+.apartados>nav button{text-align:left;color:var(--medio)}
+.apartados>nav [aria-current=true]{background:var(--activo);color:var(--texto)}
+.apartados section{display:grid;gap:8px}
+#pantalla form>.apartados section{gap:26px}
+.apartados .seccion{margin-top:0}
+#pantalla .apartados~:is(.acciones,.nota){margin-left:206px}
+@media(max-width:680px){.apartados{grid-template-columns:minmax(0,1fr);gap:20px}.apartados>nav{display:flex;flex-wrap:wrap}#pantalla .apartados~:is(.acciones,.nota){margin-left:0}}
 #pantalla h1{font-size:27px;font-weight:400;letter-spacing:-.01em}
 #pantalla form{display:grid;gap:26px;margin-top:20px}
 #pantalla .acciones{align-items:center;margin-top:12px}
