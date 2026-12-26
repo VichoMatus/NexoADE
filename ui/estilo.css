@@ -540,3 +540,6 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .cifra-escala{min-width:62px;text-align:center;font-variant-numeric:tabular-nums}
 /* En un chat angosto el código baja de línea en vez de esconderse a la derecha. */
 @container(max-width:640px){.msj pre{white-space:pre-wrap;overflow-wrap:anywhere}.tabla-chat th,.tabla-chat td{padding-right:10px;min-width:7ch}}
+.permiso{color:var(--texto)}.permiso .entrada{margin:0}
+.pendientes{list-style:none;margin:0;padding:0;width:100%;max-height:180px;overflow:auto;font-size:13.5px;display:grid;gap:2px}
+.pendientes li{display:flex;gap:12px}.pendientes li>span:first-child{flex:none;width:76px}.pendientes li>span+span{min-width:0;overflow-wrap:anywhere}

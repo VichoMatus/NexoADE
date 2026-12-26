@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.14.1
+
+- **Tus cambios sin commit ya no detienen al equipo:** si tienes archivos sin guardar en Git, NexoADE te los muestra en el chat. Con «Guardar en un commit y seguir» el equipo parte desde ellos, sin que abras la terminal.
+- **El equipo recibe tus commits nuevos:** antes, un chat ya empezado seguía viendo la versión anterior del proyecto. Ahora su copia se pone al día en cada mensaje y conserva lo que el equipo llevaba hecho.
+
 ## 0.14.0
 
 - **Cambia el tamaño de la app:** achícala para ver más texto o agrándala para leer mejor, con Ctrl y +, Ctrl y −, o Ctrl y la rueda del mouse. También está en Ajustes, en «Apariencia».

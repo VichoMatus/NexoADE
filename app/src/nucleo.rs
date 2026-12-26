@@ -166,7 +166,7 @@ pub struct Pase { pub de: String, pub a: String, pub t: f64 }
 pub struct Revisado { pub numero: u64, pub cabeza: String }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String> }
+pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String>, /** Cuántos archivos de la persona siguen sin commit: el equipo espera que decida qué hacer con ellos. */ pub sin_commit: usize }
 
 /// Una ronda de la entrevista. Trae preguntas o, cuando ya está claro, un plan para aprobar.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -201,6 +201,8 @@ pub struct Mision {
     #[serde(default)] pub relevos: Vec<Relevo>,
     /// Último plan propuesto en la entrevista.
     #[serde(default)] pub plan: Option<String>,
+    /// La persona prefirió que el equipo siga sin sus cambios sin commit.
+    #[serde(default)] pub sin_mios: bool,
     /// Texto de las skills elegidas para el mensaje en curso.
     #[serde(skip)] pub guia: String,
     /// Fotos de la app que se están revisando. Quien programa las recibe solo si el Probador devolvió el trabajo.
@@ -292,7 +294,7 @@ impl Corrida {
         if !proyecto.is_dir() { return Err("La carpeta del proyecto ya no existe.".into()); }
         let m = Mision { id: milis().to_string(), objetivo: String::new(), fotos: vec![], repo: proyecto.display().to_string(), rama: String::new(), worktree: None, base: String::new(),
             estado: Estado::Espera, t: 0.0, hay_cambios: false, observaciones: false, roles: vec![], notas: vec![], pases: vec![], mensajes: vec![],
-            acciones: vec![], sesion: None, sesion_de: String::new(), sesion_director: None, guardado: false, pr: None, subido: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, relevos: vec![], guia: String::new() };
+            acciones: vec![], sesion: None, sesion_de: String::new(), sesion_director: None, guardado: false, pr: None, subido: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, sin_mios: false, relevos: vec![], guia: String::new() };
         Ok(Self::cargar(m, datos, motor, avisar))
     }
 
@@ -566,6 +568,7 @@ impl Corrida {
     }
 
     fn turno(&self, control: &Control) -> Result<(), Corte> {
+        self.poner_al_dia();
         let desde = self.foto();
         if !self.trabajo(control)? { return Ok(()); }
         let activo = |t| desde.roles.iter().find(|r| r.tipo == t && r.activo);
@@ -726,6 +729,11 @@ impl Corrida {
         self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: director.id.clone(), texto: respuesta, prs: revisados, acceso, ..Default::default() }));
         if encargo.trim().is_empty() { return Ok(r.datos.is_some_and(|d| d["explicar"] == true)); }
 
+        let faltan = self.mios_sin_commit();
+        if faltan > 0 {
+            self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: "El equipo trabaja en una copia hecha desde tu último commit, y tienes cambios que todavía no están en ninguno. Si no los guardas, no los verá.".into(), sin_commit: faltan, ..Default::default() }));
+            return Ok(false);
+        }
         self.asegurar_worktree()?;
         // El director mira tu carpeta y el editor trabaja en la copia: las rutas completas no le servirían.
         let encargo = encargo.replace(&format!("{}/", m.repo.trim_end_matches('/')), "");
@@ -862,6 +870,54 @@ impl Corrida {
     }
 
     /// Crea la copia de trabajo. Si el chat ya guardó una rama que aún no está en HEAD, sigue sobre ella.
+    /// Archivos sin commit que el equipo no vería al empezar. Cero si ya empezó, si la persona decidió seguir sin ellos
+    /// o si se continúa una rama guardada, porque un commit nuevo tampoco llegaría a ella.
+    fn mios_sin_commit(&self) -> usize {
+        let m = self.foto();
+        if m.sin_mios { return 0; }
+        // Con trabajo del equipo a medias no se pregunta: lo que la persona edita mientras tanto es asunto suyo.
+        if let Some(w) = &m.worktree { return if m.guardado || m.hay_cambios || pendientes(Path::new(w)).map_or(true, |v| !v.is_empty()) { 0 } else { pendientes(Path::new(&m.repo)).map_or(0, |v| v.len()) }; }
+        let Ok(head) = git(Path::new(&m.repo), &["rev-parse", "--verify", "HEAD"]) else { return 0 };
+        if rama_previa(&m, head.trim()).is_some() { return 0; }
+        pendientes(Path::new(&m.repo)).map_or(0, |v| v.len())
+    }
+    /// Lleva a la copia del equipo los commits que la persona hizo después de crearla. Git solo avanza si no pisa nada:
+    /// el trabajo sin guardar del equipo se conserva y, si toca los mismos archivos, la copia queda como estaba.
+    fn poner_al_dia(&self) {
+        let m = self.foto();
+        let Some(w) = m.worktree.as_ref().map(Path::new) else { return };
+        let Ok(head) = git(Path::new(&m.repo), &["rev-parse", "--verify", "HEAD"]).map(|s| s.trim().to_string()) else { return };
+        if git(w, &["merge-base", "--is-ancestor", &head, "HEAD"]).is_ok() { return; }
+        // El aviso va antes del mensaje que se está respondiendo: el Director toma el último como el pedido.
+        let avisar = |texto: String| self.cambiar(|m| { let i = m.mensajes.len() - m.mensajes.last().is_some_and(|x| x.rol == "yo") as usize; m.mensajes.insert(i, Mensaje { t: m.t, rol: "nexoade".into(), texto, ..Default::default() }); });
+        let corto: String = head.chars().take(7).collect();
+        if !m.guardado && git(w, &["merge", "--ff-only", "-q", &head]).is_ok() {
+            self.cambiar(|m| { m.base = head; m.sesion = None; });
+            return avisar(format!("La copia del equipo ya incluye tu último commit, `{corto}`."));
+        }
+        let texto = format!("Tu último commit, `{corto}`, no está en la copia del equipo, porque se cruza con el trabajo de este chat. Para partir desde él, guarda o descarta los cambios del equipo y abre un chat nuevo.");
+        if !m.mensajes.iter().any(|x| x.texto == texto) { avisar(texto); }
+    }
+    pub fn seguir_sin_mios(&self) { self.cambiar(|m| m.sin_mios = true); }
+    /// Guarda en un commit, en la rama actual de la persona, todo lo que tiene pendiente en su carpeta.
+    pub fn guardar_mios(&self, titulo: &str) -> Result<(), String> {
+        let m = self.foto();
+        if m.estado == Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
+        let titulo = titulo.trim();
+        if titulo.is_empty() { return Err("Escribe qué cambiaste.".into()); }
+        let repo = Path::new(&m.repo);
+        // Con una fusión a medias, agregar todo daría por resueltos los conflictos.
+        for f in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"] {
+            if git(repo, &["rev-parse", "--git-path", f]).is_ok_and(|p| repo.join(p.trim()).exists()) { return Err("Hay una fusión de Git sin terminar en tu carpeta. Termínala o cancélala antes de guardar.".into()); }
+        }
+        let indice = repo.join(git(repo, &["rev-parse", "--git-path", "index"])?.trim());
+        let antes = std::fs::read(&indice).ok();
+        let r = git(repo, &["add", "-A", ":/"]).and_then(|_| git(repo, &["commit", "-m", titulo]));
+        // Si no se pudo, lo que la persona ya había preparado queda como estaba.
+        if r.is_err() { if let Some(a) = antes { let _ = std::fs::write(&indice, a); } }
+        r.map(|_| ()).map_err(|e| format!("Git no pudo guardar el commit: {e}"))
+    }
+
     fn asegurar_worktree(&self) -> Result<(), String> {
         let m = self.foto();
         if m.worktree.is_some() { return Ok(()); }
@@ -872,8 +928,7 @@ impl Corrida {
         let wt = self.datos.join("worktrees").join(format!("{}-{sufijo}", m.id));
         std::fs::create_dir_all(wt.parent().unwrap()).map_err(|e| e.to_string())?;
         let wt = wt.to_str().ok_or("La ruta de datos no es válida.")?.to_string();
-        let previa = if m.guardado { git(repo, &["rev-parse", "--verify", &format!("refs/heads/{}", m.rama)]).ok().map(|s| s.trim().to_string()) } else { None }
-            .filter(|p| git(repo, &["merge-base", "--is-ancestor", p, &head]).is_err());
+        let previa = rama_previa(&m, &head);
         let sigue = previa.is_some();
         let (rama, base) = match previa {
             Some(p) => { git(repo, &["worktree", "add", &wt, &m.rama])?; (m.rama.clone(), p) }
@@ -957,8 +1012,20 @@ impl Corrida {
     }
 }
 
+/// Los archivos con cambios sin commit de una carpeta, con su estado según Git.
+pub fn pendientes(repo: &Path) -> Result<Vec<(String, String)>, String> {
+    let s = git(repo, &["status", "--porcelain", "-z", "-uall", "--no-renames"])?;
+    Ok(s.split('\0').filter(|l| l.len() > 3).map(|l| (l[..2].trim().to_string(), l[3..].to_string())).collect())
+}
+/// El último commit de la rama guardada de este chat, si todavía no llega a la rama actual.
+fn rama_previa(m: &Mision, head: &str) -> Option<String> {
+    let repo = Path::new(&m.repo);
+    if !m.guardado { return None; }
+    git(repo, &["rev-parse", "--verify", &format!("refs/heads/{}", m.rama)]).ok().map(|s| s.trim().to_string()).filter(|p| git(repo, &["merge-base", "--is-ancestor", p, head]).is_err())
+}
+
 fn prompt_director(m: &Mision, director: &str) -> String {
-    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.");
+    let mut p = String::from("Responde a la persona a cargo. Tienes una sola respuesta: antes de escribirla, lee del proyecto lo que haga falta, y entrega ahí el resultado. Nunca respondas que vas a revisar algo. Si pide modificar archivos, delega: escribe el encargo para quien implementa. Si pregunta, conversa o falta un dato imprescindible, responde y deja el encargo vacío. No afirmes que un cambio ya está hecho cuando recién lo delegas.\n\nNi tú ni el equipo ejecutan comandos, pero no mandes a la persona a la terminal por lo que NexoADE ya resuelve. Si tiene cambios sin commit, delega igual: NexoADE le ofrecerá guardarlos con un botón antes de empezar. El trabajo terminado se guarda con «Guardar en rama» y se sube con «Crear PR». Las pruebas o la compilación corren solas después de cada cambio si su comando está en las opciones del proyecto, en «Revisión y fotos».");
     if let Some(w) = &m.worktree { p += &format!("\n\nEl trabajo del equipo que aún no se guarda está en {w}"); }
     p + "\n\n" + &conversacion(m, director)
 }
@@ -1302,6 +1369,79 @@ mod pruebas {
     }
 
     #[test]
+    fn ofrece_guardar_lo_que_no_tiene_commit() {
+        let (c, repo) = montar("sin-commit", 0, false);
+        std::fs::write(repo.join("a.txt"), "mío").unwrap();
+        std::fs::write(repo.join("nuevo mío.md"), "x").unwrap();
+        // El equipo no parte de una copia que no tiene lo de la persona: primero pregunta.
+        let m = decirle(&c, "Hazlo");
+        assert_eq!((m.estado, m.worktree.is_none(), m.mensajes.last().unwrap().sin_commit), (Estado::Espera, true, 2));
+        assert_eq!(pendientes(&repo).unwrap(), [("M".into(), "a.txt".into()), ("??".into(), "nuevo mío.md".into())]);
+        // Si Git rechaza el commit, no se pierde ni se prepara nada.
+        let gancho = repo.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(gancho.parent().unwrap()).unwrap();
+        std::fs::write(&gancho, "#!/bin/sh\necho no pasa >&2; exit 1\n").unwrap();
+        std::fs::set_permissions(&gancho, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(c.guardar_mios("Lo mío").unwrap_err().contains("no pasa"));
+        assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]).unwrap(), "");
+        std::fs::remove_file(gancho).unwrap();
+        // Con una fusión a medias tampoco.
+        std::fs::write(repo.join(".git/MERGE_HEAD"), git(&repo, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        assert!(c.guardar_mios("Lo mío").is_err());
+        std::fs::remove_file(repo.join(".git/MERGE_HEAD")).unwrap();
+        c.guardar_mios("Lo mío").unwrap();
+        assert!(pendientes(&repo).unwrap().is_empty() && c.guardar_mios(" ").is_err());
+        let m = decirle(&c, "Hazlo");
+        assert_eq!(std::fs::read_to_string(Path::new(m.worktree.as_ref().unwrap()).join("a.txt")).unwrap(), "mío", "ahora sí lo ve");
+        // Quien prefiere seguir sin ellos no vuelve a ver la pregunta en ese chat.
+        let (c, repo) = montar("sin-commit2", 0, false);
+        std::fs::write(repo.join("a.txt"), "mío").unwrap();
+        assert!(decirle(&c, "Hazlo").worktree.is_none());
+        c.seguir_sin_mios();
+        let m = decirle(&c, "Hazlo");
+        assert_eq!(std::fs::read_to_string(Path::new(m.worktree.as_ref().unwrap()).join("a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "mío");
+    }
+
+    #[test]
+    fn la_copia_recibe_los_commits_nuevos() {
+        let (c, repo) = montar("al-dia", 0, false);
+        let copia = |m: &Mision, f: &str| std::fs::read_to_string(Path::new(m.worktree.as_ref().unwrap()).join(f)).unwrap_or_default();
+        let guarda = |f: &str, t: &str| { std::fs::write(repo.join(f), t).unwrap(); git(&repo, &["add", "-A"]).unwrap(); git(&repo, &["commit", "-qm", f]).unwrap(); };
+        c.asegurar_worktree().unwrap();
+        // Una copia creada antes, sin trabajo del equipo: también se pregunta por lo que falta.
+        std::fs::write(repo.join("v2.txt"), "v2").unwrap();
+        assert_eq!(c.mios_sin_commit(), 1);
+        guarda("v2.txt", "v2");
+        c.poner_al_dia();
+        assert_eq!((copia(&c.foto(), "v2.txt").as_str(), c.diff().unwrap().as_str()), ("v2", ""));
+        // Con trabajo del equipo en otro archivo se conservan los dos, y el commit no aparece como cambio del equipo.
+        let w = PathBuf::from(c.foto().worktree.unwrap());
+        std::fs::write(w.join("a.txt"), "equipo").unwrap();
+        guarda("v3.txt", "v3");
+        c.poner_al_dia();
+        let (m, d) = (c.foto(), c.diff().unwrap());
+        assert_eq!((copia(&m, "v3.txt").as_str(), copia(&m, "a.txt").as_str()), ("v3", "equipo"));
+        assert!(d.contains("a.txt") && !d.contains("v3.txt"));
+        // Si los dos tocan el mismo archivo, no se pisa nada y se avisa una sola vez.
+        guarda("a.txt", "persona");
+        c.poner_al_dia();
+        let n = c.foto().mensajes.len();
+        c.poner_al_dia();
+        let m = c.foto();
+        assert_eq!((copia(&m, "a.txt").as_str(), m.mensajes.len()), ("equipo", n));
+        assert!(m.mensajes.last().unwrap().texto.contains("se cruza"));
+        // En un turno real el aviso queda antes del pedido, que sigue siendo lo último que lee el Director.
+        let (c, repo) = montar("al-dia2", 0, false);
+        c.asegurar_worktree().unwrap();
+        std::fs::write(repo.join("v2.txt"), "v2").unwrap();
+        git(&repo, &["add", "-A"]).unwrap();
+        git(&repo, &["commit", "-qm", "v2"]).unwrap();
+        let m = decirle(&c, "Añade un archivo");
+        assert!(m.mensajes[0].texto.contains("ya incluye") && m.mensajes[1].texto == "Añade un archivo" && m.hay_cambios);
+    }
+
+    #[test]
     fn pide_permiso_para_leer_otras_carpetas() {
         let (c, repo) = montar("acceso", 0, false);
         let otra = repo.parent().unwrap().parent().unwrap().join(format!("nexoade-otra-{}", std::process::id())).join("notas del curso");
@@ -1492,6 +1632,7 @@ mod pruebas {
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "sin commit");
         assert!(cambiar_rama(&d, "otra", true).unwrap_err().contains("ya existe"));
         for mala in ["-f", "--detach", "a b", "", "@{-1}"] { assert!(cambiar_rama(&d, mala, false).is_err(), "{mala}"); }
+        c.seguir_sin_mios();
         let m = decirle(&c, "Añade un archivo");
         let r = repo(&d).unwrap();
         assert_eq!((r.actual.as_deref(), r.sin_commit), (Some(inicial.as_str()), 1));
