@@ -396,6 +396,12 @@ body:has(#pantalla:not([hidden])) :is(#ver-lado,#distribuir,#ver-panel){visibili
 .msj>.vineta{margin-top:5px}.msj>.vineta+p{margin-top:10px}.msj>.vineta p{min-width:0;flex:1}
 .msj hr,.plan hr,.notas hr{border:0;border-top:1px solid var(--linea);margin:16px 0;width:100%}
 .enlace{color:var(--c-azul)}
+.ficha{display:inline-flex!important;align-items:center;gap:4px;max-width:100%;vertical-align:bottom}
+.ficha .tipo{width:14px;height:14px;flex:none}
+.hallazgos{margin-top:8px}
+.hallazgos summary{cursor:pointer;color:var(--medio);width:fit-content}
+.hallazgos summary:hover{color:var(--texto)}
+.hallazgos .vineta{margin-top:9px}.hallazgos .vineta p{min-width:0;flex:1}
 button.enlace{display:inline;padding:0;border-radius:3px;text-align:left;overflow-wrap:anywhere}button.enlace:hover{background:none;text-decoration:underline}
 .sistema pre{max-height:260px;color:var(--medio)}
 .msj.yo p.corto{max-height:11.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}

@@ -27,12 +27,17 @@ const intentar=f=>async(...a)=>{try{await f(...a)}catch(e){error(e?.message||e)}
 
 // Markdown mínimo, siempre como texto y nunca como HTML.
 const MARCAS=/`([^`\n]+)`|\*\*((?:[^*\n]|\*(?!\*))+)\*\*|(?<![\w*])\*(?![\s*])([^*\n]*[^*\s])\*(?![\w*])|!?\[([^\[\]\n]+)\]\(<?((?:[^()\n<>]|\([^()\n]*\))+)>?\)/g;
-function linea(t){const r=[];let i=0;for(const m of t.matchAll(MARCAS)){r.push(t.slice(i,m.index),m[1]!=null?h('code',{},m[1]):m[2]!=null?h('strong',{},linea(m[2])):m[3]!=null?h('em',{},linea(m[3])):enlace(m[4],m[5]));i=m.index+m[0].length}r.push(t.slice(i));return r.filter(x=>x!=='')}
+function linea(t){const r=[];let i=0;for(const m of t.matchAll(MARCAS)){r.push(t.slice(i,m.index),m[1]!=null?enCodigo(m[1]):m[2]!=null?h('strong',{},linea(m[2])):m[3]!=null?h('em',{},linea(m[3])):enlace(m[4],m[5]));i=m.index+m[0].length}r.push(t.slice(i));return r.filter(x=>x!=='')}
+// Una ruta larga se muestra solo con su nombre, su línea y su ícono. Completa, al pasar el mouse.
+const RUTA=/^((?:[~.\w@+-]*\/)*[\w@.+-]+\.[A-Za-z]\w{0,11})((?::\d[\d,:– -]*)?)$/;
+function enCodigo(t){const m=t.match(RUTA);if(!m||!m[1].includes('/')&&!m[2])return h('code',{},t);const e=enlace(m[1].split('/').pop()+m[2],m[1]);e.title=t;return e}
+const conIcono=(r,xs)=>/\.[A-Za-z]\w*$/.test(r)?[iconoArchivo(r),h('span',{},xs)]:xs;
 // Un archivo del proyecto se abre en el visor. Lo demás muestra solo su texto, con la dirección al pasar el mouse.
 function enlace(texto,url){let r=url.replace(/^file:\/\//,'').replace(/#.*$/,'').replace(/(:\d+){1,2}$/,'');try{r=decodeURIComponent(r)}catch{}
   const b=[chat()?.worktree,proyecto].find(b=>b&&r.startsWith(b+'/'));r=b?r.slice(b.length+1):/^([a-z][\w+.-]*:|\/|~|$)/i.test(r)?null:r.replace(/^\.\//,'');
   if(/^https?:\/\/[^\s]+$/i.test(url))return h('button',{type:'button',className:'enlace',title:url,onclick:intentar(()=>invoke('abrir_enlace',{url}))},linea(texto));
-  return r&&!r.split('/').includes('..')?h('button',{type:'button',className:'enlace',title:r,onclick:()=>mostrarArchivo(r)},linea(texto)):h('span',{className:'enlace',title:url},linea(texto))}
+  const xs=conIcono(r||url,[texto]),clase='enlace'+(xs.length>1?' ficha':'');
+  return r&&!r.split('/').includes('..')?h('button',{type:'button',className:clase,title:r,onclick:()=>mostrarArchivo(r)},xs):h('span',{className:clase,title:url},xs)}
 
 /* Pestañas */
 function aviso(p){const ms=suyos(p);return ms.some(m=>m.estado==='viva')?['azul','Agentes trabajando',' late']:ms.some(m=>m.estado==='error')?['coral','Un chat necesita atención','']:ms.some(m=>m.hay_cambios)?['ambar','Hay cambios por guardar','']:null}
@@ -70,7 +75,7 @@ function hilo(){const m=chat(),e=$('hilo');document.querySelector('main').classL
   const largo=s=>s?.leccion||s?.entrevista;
   e.replaceChildren(...m.mensajes.map((s,i)=>{const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
     if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'));
-    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,...(s.prs?.length?respuestasPr(m,i):[]))}),
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,...(s.prs?.length?respuestasPr(m,i):[]))}),
     ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]));
   // Una explicación o un plan se leen desde el principio, no desde el final.
   if(pegado){const u=e.lastElementChild;if(largo(m.mensajes.at(-1))&&!v.length&&u.offsetHeight>e.clientHeight-60){pegado=false;altura=1e9;e.scrollTop=u.offsetTop-e.offsetTop-16}else e.scrollTop=e.scrollHeight}}
@@ -116,6 +121,9 @@ function diagrama(d){const limpio=(t,n)=>{t=t.replaceAll('`','');return t.length
 
 // Un registro pegado no debe ocupar todo el chat.
 const desplegados=new Set;
+// De una revisión se lee el resumen; el detalle es para quien corrige y queda plegado. Las antiguas traían «ruta: problema» sin viñeta.
+function revision(t,k){t=t.replace(/^((?:[~.\w@+-]*\/)*[\w@.+-]+\.[A-Za-z]\w*(?::\d[\d,– -]*)?): /gm,'- `$1`: ');const i=t.search(/^- `/m);if(i<0)return documento(t);
+  const n=t.match(/^- `/gm).length,d=h('details',{className:'hallazgos',open:desplegados.has(k),ontoggle:()=>d.open?desplegados.add(k):desplegados.delete(k)},h('summary',{},n===1?'Ver la observación':`Ver las ${n} observaciones`),...documento(t.slice(i)));return[...documento(t.slice(0,i)),d]}
 function plegable(t,k){const p=h('p',{},t);if(t.length<900&&t.split('\n').length<13)return[p];const b=h('button',{className:'mas-texto',onclick:()=>{desplegados.has(k)?desplegados.delete(k):desplegados.add(k);ver();if(!desplegados.has(k))p.scrollIntoView({block:'nearest'})}}),
   ver=()=>{const ab=desplegados.has(k);p.className=ab?'':'corto';b.textContent=ab?'Ver menos':'Ver más';b.setAttribute('aria-expanded',ab)};ver();return[p,b]}
 const fotos=new Map;
