@@ -100,10 +100,11 @@ pub fn busca(motor: &str) -> bool { matches!(motor, "claude" | "codex") }
 static AGOTADOS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 const DESCANSO: Duration = Duration::from_secs(30 * 60);
 
-/// Modelos que comparten el mismo límite. En Antigravity, los Gemini y los demás se cuentan por separado; en opencode, los de cada servicio.
+/// Modelos que comparten el mismo límite. En Antigravity, los Gemini y los demás se cuentan por separado; en opencode, los de cada servicio, salvo los gratis, que se agotan de a uno.
 pub fn cuenta(motor: &str, modelo: &str) -> String {
     match motor {
         "gemini" if !modelo.starts_with("gemini") => "gemini/otros".into(),
+        "opencode" if modelo.strip_prefix("opencode/").is_some_and(|m| m.ends_with("-free") || matches!(m, "big-pickle" | "grok-code")) => modelo.into(),
         "opencode" => format!("opencode/{}", modelo.split('/').next().unwrap_or("")),
         _ => motor.into(),
     }
@@ -116,7 +117,7 @@ pub fn sin_tokens(e: &str) -> bool {
     let e = e.to_lowercase();
     if e.contains("context") || e.contains("disk quota") { return false; }
     e.contains("hit your") && e.contains("limit")
-        || ["usage limit", "limit reached", "out of usage", "out of credits", "quota", "resource_exhausted", "credit balance", "insufficient balance", "insufficient credits", "rate limit", "error 429", "error 402"].iter().any(|x| e.contains(x))
+        || ["usage limit", "spend limit", "limit reached", "out of usage", "out of credits", "quota", "resource_exhausted", "credit balance", "insufficient balance", "insufficient credits", "rate limit", "error 429", "error 402"].iter().any(|x| e.contains(x))
 }
 
 /// Objeto JSON dentro de un texto, por ejemplo en un bloque de código.
@@ -482,7 +483,7 @@ mod pruebas {
         assert_eq!((r.texto.as_str(), r.datos.unwrap()["a"].as_i64()), ("ok", Some(1)));
         assert_eq!(fin_claude(None, "sin sesión").unwrap_err(), "sin sesión");
         assert_eq!(json_en("Listo:\n```json\n{\"a\":1}\n```").unwrap()["a"], 1);
-        for si in ["You've hit your session limit · resets 3pm", "You've hit your usage limit. Upgrade to Plus", "RESOURCE_EXHAUSTED: x", "X respondió con el error 402: no"] { assert!(sin_tokens(si), "{si}"); }
+        for si in ["You've hit your session limit · resets 3pm", "You've hit your usage limit. Upgrade to Plus", "RESOURCE_EXHAUSTED: x", "Free usage limit reached. Connect a provider", "You've reached the spend limit for this model.", "X respondió con el error 402: no"] { assert!(sin_tokens(si), "{si}"); }
         for no in ["Context limit reached", "No se pudo conectar", "sin sesión"] { assert!(!sin_tokens(no), "{no}"); }
         assert!(json_en("} nada {").is_none() && json_en("").is_none());
     }
@@ -494,6 +495,15 @@ mod pruebas {
         assert!(acciones_codex(&json!({"type":"agent_message","text":"{\"a\":1}"}), d).is_empty());
         let m = modelos_codex(r#"{"models":[{"slug":"x","visibility":"hide"},{"slug":"y","display_name":"Y","visibility":"list","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"}]}]}"#).unwrap();
         assert_eq!(m, [Modelo { id: "y".into(), nombre: "Y".into(), esfuerzos: vec!["low".into()], normal: Some("low".into()) }]);
+    }
+
+    #[test]
+    fn cada_modelo_gratis_tiene_su_cupo() {
+        let (a, b, pago) = ("opencode/prueba-a-free", "opencode/prueba-b-free", "opencode/prueba-pago");
+        marcar_agotado("opencode", a);
+        assert!(agotado("opencode", a) && !agotado("opencode", b) && !agotado("opencode", pago));
+        assert_eq!(cuenta("opencode", pago), cuenta("opencode", "opencode/otro-pago"));
+        assert_ne!(cuenta("opencode", "google/x"), cuenta("opencode", pago));
     }
 
     #[test]

@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.12.1
+
+- **Arma tu lista de relevos:** en «Sin tokens» ahora puedes poner los modelos que quieras, en el orden que quieras y varios del mismo programa. Por ejemplo, Claude y Gemini dentro de Antigravity, o los gratis primero.
+- **Cada modelo gratis de opencode va por separado:** si uno agota su cupo, los demás siguen disponibles.
+
 ## 0.12.0
 
 - **Junior, un segundo programador:** ponle un modelo económico y el Director le encargará los cambios chicos. Lo grande o delicado sigue yendo al Senior. También puedes pedir en tu mensaje que lo haga uno u otro.

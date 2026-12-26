@@ -1350,6 +1350,17 @@ mod pruebas {
     }
 
     #[test]
+    fn el_relevo_puede_ser_del_mismo_programa() {
+        let relevo = |motor: &str, modelo: &str| Relevo { motor: motor.into(), modelo: modelo.into(), esfuerzo: None };
+        let seguir = |motor: &str, modelo: &str, rs: &[Relevo]| { let mut r = roles_iniciales().remove(0); (r.motor, r.modelo) = (motor.into(), modelo.into()); relevar(&mut r, rs).then_some(r.modelo) };
+        let agy = [relevo("gemini", "gemini-helium"), relevo("gemini", "claude-x")];
+        assert_eq!(seguir("gemini", "gemini-4-neon", &agy).as_deref(), Some("claude-x"), "Helium comparte el cupo de Neon");
+        assert_eq!(seguir("gemini", "claude-x", &agy).as_deref(), Some("gemini-helium"));
+        assert_eq!(seguir("opencode", "opencode/deepseek-r-free", &[relevo("opencode", "opencode/nemotron-r-free")]).as_deref(), Some("opencode/nemotron-r-free"));
+        assert_eq!(seguir("opencode", "opencode/pago-r", &[relevo("opencode", "opencode/pago-s")]), None, "los de pago comparten saldo");
+    }
+
+    #[test]
     fn otro_modelo_sigue_si_se_acaban_los_tokens() {
         let (_, repo) = montar("relevo", 0, false);
         let motor = Arc::new(Agotable(Falso { bloqueos: 0, revisiones: 0.into(), ediciones: 0.into(), veredicto_malo: false }));

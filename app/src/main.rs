@@ -22,7 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 /// Lo que la persona eligió en la configuración inicial y en cada proyecto.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 #[serde(default)]
-struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo> }
+struct Ajustes { configurado: bool, proveedores: Vec<String>, proyectos: BTreeMap<String, nucleo::Proyecto>, /** No seguir con otro modelo cuando a uno se le acaban los tokens. */ sin_relevo: bool, /** No buscar versiones nuevas al abrir. */ sin_avisos: bool, relevos: Vec<nucleo::Relevo>, /** Programas a los que ya se les propuso un relevo: si la persona lo quita, no vuelve solo. */ relevos_vistos: Vec<String> }
 
 struct App { ajustes: Mutex<Ajustes>, datos: PathBuf, misiones: Mutex<BTreeMap<String, Arc<Corrida>>>, roles: Mutex<Vec<Rol>>, /** Archivos editados que aún no se guardan. */ editados: AtomicUsize }
 
