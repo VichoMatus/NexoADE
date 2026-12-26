@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh
 
 Se instala solo para tu usuario, sin permisos de administrador. Si falta algo en tu sistema, el instalador te dice qué comando usar. Después, NexoADE te avisa cuando hay una versión nueva y se actualiza con un botón.
 
-Necesitas al menos un modelo: `claude`, `codex`, `agy` (Antigravity), `opencode` 1 o `copilot` con la sesión ya iniciada, u Ollama. Antigravity, opencode, Copilot y la verificación usan además `bwrap`; Antigravity y Copilot, también `xdg-dbus-proxy`.
+Necesitas al menos un modelo: `claude`, `codex`, `agy` (Antigravity), `opencode` (1 o 2) o `copilot` con la sesión ya iniciada, u Ollama. Antigravity, opencode, Copilot y la verificación usan además `bwrap`; Antigravity y Copilot, también `xdg-dbus-proxy`.
 
 Para quitarla:
 

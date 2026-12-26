@@ -1,5 +1,5 @@
 //! opencode y GitHub Copilot. Los dos corren en la caja de `motor`, así que el sistema limita lo que pueden tocar.
-use crate::motor::{caja_base, corto, en_path, es_json, eventos, presentar, relativa, sin_respuesta, Control, Llavero, Modelo, Pedido, Respuesta};
+use crate::motor::{caja_base, consultar, corto, en_path, es_json, eventos, presentar, relativa, sin_respuesta, Control, Llavero, Modelo, Pedido, Respuesta};
 use crate::nucleo::Tipo;
 use crate::uso::Uso;
 use serde_json::{json, Value};
@@ -44,18 +44,30 @@ fn permisos(editor: bool) -> Value {
         "edit": x, "bash": x, "task": "deny", "webfetch": "deny", "websearch": "deny", "question": "deny"}})
 }
 
+/// `1.4.2` en la versión 1 y `opencode v2.6.4` en la 2.
+fn mayor(v: &str) -> Option<u32> { v.trim().trim_start_matches("opencode").trim_start().trim_start_matches('v').split('.').next()?.parse().ok() }
+
+/// Si es la versión 2, que cambió la forma de pedirle las cosas.
+fn es_v2() -> Result<bool, String> {
+    let v = consultar("opencode", &["--version"])?;
+    match mayor(&v) { Some(1) => Ok(false), Some(2) => Ok(true), _ => Err(format!("Falta una versión compatible: NexoADE funciona con opencode 1 y 2, y tienes {}.", v.trim())) }
+}
+
 pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     let editor = p.rol.tipo == Tipo::Editor;
-    let (casa, prompt) = (casa()?, con_formato(&p));
+    let (casa, prompt, v2) = (casa()?, con_formato(&p), es_v2()?);
     let mut c = caja_base(&p)?;
     let programa = montar(&mut c, "opencode")?;
     for (v, n) in [("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("XDG_CACHE_HOME", ".cache")] {
         let d = xdg(v, n)?.join("opencode");
+        if v2 && v == "XDG_STATE_HOME" { c.arg("--tmpfs").arg(&d); continue; }
         std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
         c.arg("--bind").arg(&d).arg(&d);
     }
     let config = xdg("XDG_CONFIG_HOME", ".config")?.join("opencode");
     c.arg("--ro-bind-try").arg(&config).arg(&config);
+    // La versión 2 deja un servicio abierto fuera de la caja. Con su clave, que está aquí y en XDG_STATE_HOME, un agente podría pedirle que actúe por él.
+    if v2 { for f in claves_servicio(&config) { c.args(["--ro-bind", "/dev/null"]).arg(f); } }
     if editor {
         for d in LENGUAJES { let d = casa.join(d); c.arg("--ro-bind-try").arg(&d).arg(&d); }
         for d in crate::prueba::CACHES.iter().filter(|d| **d != ".cache") { let d = casa.join(d); c.arg("--bind-try").arg(&d).arg(&d); }
@@ -64,8 +76,13 @@ pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result
     for (k, _) in std::env::vars_os() { if k.to_str().is_none_or(|k| ["TOKEN", "SECRET", "PASSWORD"].iter().any(|x| k.to_uppercase().contains(x))) { c.env_remove(k); } }
     c.env("OPENCODE_CONFIG_CONTENT", permisos(editor).to_string());
     proyecto(&mut c, &p);
-    c.arg(programa).args(["run", "--format", "json", "--title", "NexoADE", "--model", &p.rol.modelo]);
-    if let Some(e) = &p.rol.esfuerzo { c.args(["--variant", e]); }
+    c.arg(programa).args(["run", "--format", "json", "--title", "NexoADE"]);
+    // Sin --auto: `permisos` ya decide todo, y lo que alguien haya dejado en «preguntar» se rechaza.
+    if v2 { c.args(["--standalone", "--archived"]); }
+    match &p.rol.esfuerzo {
+        Some(e) if v2 => { c.args(["--model", &format!("{}#{e}", p.rol.modelo)]); }
+        e => { c.args(["--model", &p.rol.modelo]); if let Some(e) = e { c.args(["--variant", e]); } }
+    }
     if let Some(s) = &p.reanudar { c.args(["--session", s]); }
     for i in &p.imagenes { c.arg("--file").arg(i); }
     let (mut r, mut fallo) = (Respuesta::default(), None);
@@ -73,18 +90,26 @@ pub fn opencode(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result
         if let Some(s) = v["sessionID"].as_str() { r.sesion = Some(s.into()); }
         let q = &v["part"];
         match v["type"].as_str() {
+            // Solo la versión 2 avisa. Puede insistir por más de un minuto.
+            Some("retry") => accion(format!("Reintentando: {}", corto(v["error"]["message"].as_str().unwrap_or("el modelo no respondió")))),
             // La respuesta es lo que diga en su último paso.
             Some("step_start") => r.texto.clear(),
             Some("text") => { let t = q["text"].as_str().unwrap_or("").trim(); if !t.is_empty() { if !es_json(t) { accion(t.into()); } if !r.texto.is_empty() { r.texto += "\n\n"; } r.texto += t; } }
+            // Si falló, no hizo lo que dice.
+            Some("tool_use") if q["state"]["status"] == "error" => {}
             Some("tool_use") => accion(accion_de(q["tool"].as_str().unwrap_or(""), &q["state"]["input"], p.dir)),
             Some("step_finish") => { let u = uso_opencode(&q["tokens"]); r.uso.entrada += u.entrada; r.uso.cache += u.cache; r.uso.salida += u.salida; }
-            Some("error") => fallo = Some(v["error"]["data"]["message"].as_str().or(v["error"]["name"].as_str()).unwrap_or("opencode falló.").to_string()),
+            Some("error") => fallo = Some(["/data/message", "/message", "/name"].iter().find_map(|r| v["error"].pointer(r)?.as_str()).unwrap_or("opencode falló.").to_string()),
             _ => {}
         }
     })?;
     if let Some(f) = fallo { return Err(f); }
     if r.sesion.is_none() { return Err(sin_respuesta("opencode", &err)); }
     Ok(r)
+}
+
+fn claves_servicio(config: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(config).into_iter().flatten().flatten().filter(|f| f.file_name().to_str().is_some_and(|n| n.starts_with("service") && n.ends_with(".json"))).map(|f| f.path()).collect()
 }
 
 fn proyecto(c: &mut Command, p: &Pedido) { c.arg(if p.rol.tipo == Tipo::Editor { "--bind" } else { "--ro-bind" }).arg(p.dir).arg(p.dir).arg("--chdir").arg(p.dir); }
@@ -102,15 +127,47 @@ fn accion_de(nombre: &str, i: &Value, dir: &Path) -> String {
         "write" | "create" => format!("Escribió `{ruta}`"),
         "edit" => format!("Editó `{ruta}`"),
         "apply_patch" | "patch" => "Editó archivos".into(),
-        "bash" => format!("Ejecutó `{}`", corto(i["command"].as_str().unwrap_or("un comando"))),
+        "bash" | "shell" => format!("Ejecutó `{}`", corto(i["command"].as_str().unwrap_or("un comando"))),
         "glob" | "grep" | "rg" => format!("Buscó `{}`", corto(i["pattern"].as_str().unwrap_or(""))),
         "list" => "Buscó en el proyecto".into(),
         otro => otro.replace('_', " "),
     }
 }
 
-/// `opencode models --verbose` escribe el identificador en una línea y sus datos en JSON debajo.
-pub fn modelos_opencode(t: &str) -> Result<Vec<Modelo>, String> {
+pub fn catalogo_opencode() -> Result<Vec<Modelo>, String> {
+    if !es_v2()? { return modelos_opencode(&consultar("opencode", &["models", "--verbose"])?); }
+    // La lista simple espera a que carguen los modelos; recién entonces el servicio entrega sus datos.
+    let lista = consultar("opencode", &["models"])?;
+    let aqui = std::env::current_dir().map_err(|e| e.to_string())?;
+    let datos = consultar("opencode", &["api", "--param", &format!("location[directory]={}", aqui.display()), "model.list"]).unwrap_or_default();
+    modelos_opencode2(&lista, &datos)
+}
+
+fn nombrar(nombre: &str, de: &str, gratis: bool) -> String {
+    if gratis { format!("{} (gratis)", nombre.trim_end_matches(" Free")) } else if de == "opencode" { nombre.into() } else { format!("{nombre} ({de})") }
+}
+
+const SIN_MODELOS: &str = "opencode no ofrece modelos. Conecta uno con opencode auth login.";
+
+/// `lista` trae un `proveedor/modelo` por línea. Si `datos` no se entiende, se ofrecen esos, sin esfuerzos.
+fn modelos_opencode2(lista: &str, datos: &str) -> Result<Vec<Modelo>, String> {
+    let v: Value = serde_json::from_str(datos).unwrap_or_default();
+    let Some(d) = v["data"].as_array().filter(|d| !d.is_empty()) else {
+        let m: Vec<_> = lista.lines().map(str::trim).filter_map(|l| { let (de, n) = l.split_once('/')?; Some(Modelo { id: l.into(), nombre: nombrar(n, de, false), esfuerzos: vec![], normal: None }) }).collect();
+        return if m.is_empty() { Err(SIN_MODELOS.into()) } else { Ok(m) };
+    };
+    let m: Vec<_> = d.iter().filter(|v| v["capabilities"]["tools"] == true && v["enabled"] != false && v["status"] != "deprecated" && v["type"].as_str().is_none_or(|t| t == "chat")).filter_map(|v| {
+        let (de, id) = (v["providerID"].as_str()?, v["id"].as_str()?);
+        let costo = &v["cost"][0];
+        let mut esfuerzos: Vec<String> = v["variants"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str().map(Into::into)).collect();
+        crate::motor::ordenar(&mut esfuerzos);
+        Some(Modelo { id: format!("{de}/{id}"), nombre: nombrar(v["name"].as_str().unwrap_or(id), de, de == "opencode" && costo["input"] == 0 && costo["output"] == 0), esfuerzos, normal: None })
+    }).collect();
+    if m.is_empty() { Err(SIN_MODELOS.into()) } else { Ok(m) }
+}
+
+/// `opencode models --verbose` escribe el identificador en una línea y sus datos en JSON debajo. Solo en la versión 1.
+fn modelos_opencode(t: &str) -> Result<Vec<Modelo>, String> {
     let (mut m, mut id, mut datos) = (vec![], "", String::new());
     for l in t.lines() {
         if l == "{" { datos.clear(); }
@@ -123,12 +180,11 @@ pub fn modelos_opencode(t: &str) -> Result<Vec<Modelo>, String> {
         let de = v["providerID"].as_str().unwrap_or("");
         let nombre = v["name"].as_str().unwrap_or(id);
         let gratis = de == "opencode" && v["cost"]["input"] == 0 && v["cost"]["output"] == 0;
-        let nombre = if gratis { format!("{} (gratis)", nombre.trim_end_matches(" Free")) } else if de == "opencode" { nombre.into() } else { format!("{nombre} ({de})") };
         let mut esfuerzos: Vec<String> = v["variants"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
         crate::motor::ordenar(&mut esfuerzos);
-        m.push(Modelo { id: id.into(), nombre, esfuerzos, normal: None });
+        m.push(Modelo { id: id.into(), nombre: nombrar(nombre, de, gratis), esfuerzos, normal: None });
     }
-    if m.is_empty() { Err("opencode no ofrece modelos. Conecta uno con opencode auth login.".into()) } else { Ok(m) }
+    if m.is_empty() { Err(SIN_MODELOS.into()) } else { Ok(m) }
 }
 
 /* GitHub Copilot */
@@ -195,6 +251,21 @@ mod pruebas {
         let m = modelos_copilot("x\n  `model`: AI model\n    - \"gpt-6-luna\"\n    - \"kimi-k3\"\n\n  `otro`: x\n    - \"no\"\n").unwrap();
         assert_eq!(m.iter().map(|m| (m.nombre.as_str(), m.esfuerzos.len())).collect::<Vec<_>>(), [("Automático", 0), ("GPT 6 Luna", 3), ("Kimi K3", 0)]);
         assert!(modelos_opencode("").is_err() && modelos_copilot("").is_err());
+    }
+
+    #[test]
+    fn entiende_opencode_2() {
+        assert_eq!(["1.4.2\n", "opencode v2.6.4\n", "2.7.0", "v3.0.0", "local"].map(mayor), [Some(1), Some(2), Some(2), Some(3), None]);
+        let d = json!({"data":[
+            {"id":"a-free","providerID":"opencode","name":"A Free","capabilities":{"tools":true},"variants":[{"id":"high"},{"id":"low"}],"cost":[{"input":0,"output":0}],"status":"active","enabled":true},
+            {"id":"q/x:8b","providerID":"ollama","name":"Q","capabilities":{"tools":true},"variants":[],"cost":[]},
+            {"id":"z","providerID":"ollama","name":"Z","capabilities":{"tools":false}},
+            {"id":"voz","providerID":"google","name":"Voz","type":"realtime","capabilities":{"tools":true}}]}).to_string();
+        let ver = |m: Vec<Modelo>| m.into_iter().map(|m| format!("{}|{}|{}", m.id, m.nombre, m.esfuerzos.join(","))).collect::<Vec<_>>();
+        assert_eq!(ver(modelos_opencode2("", &d).unwrap()), ["opencode/a-free|A (gratis)|low,high", "ollama/q/x:8b|Q (ollama)|"]);
+        // Sin los datos, queda la lista simple.
+        assert_eq!(ver(modelos_opencode2("google/g-1\nopencode/b\n", "no es json").unwrap()), ["google/g-1|g-1 (google)|", "opencode/b|b|"]);
+        assert!(modelos_opencode2("", r#"{"data":[]}"#).is_err());
     }
 
     #[test]

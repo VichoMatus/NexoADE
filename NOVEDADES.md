@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.11.1
+
+- **opencode 2:** NexoADE ya funciona con la versión 2, además de la 1, con sus modelos y niveles de esfuerzo. Sus ejecuciones quedan archivadas para no llenar tu historial de opencode.
+- **opencode en Ubuntu y Debian:** en esos sistemas no lograba abrirse. Corregido.
+- **Mensajes más claros:** si opencode falla por algo que no es la sesión, ya no te pide iniciarla de nuevo. Si el modelo no responde, verás que está reintentando.
+
 ## 0.11.0
 
 - **El equipo ve tu app web:** el nuevo agente Probador la abre después de cada cambio, le saca fotos como se ve en computador y en celular, y devuelve el trabajo si algo quedó mal puesto, cortado o distinto de lo que pediste. Las fotos quedan en el chat.

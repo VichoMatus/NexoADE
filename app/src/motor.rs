@@ -316,7 +316,8 @@ pub fn caja_base(p: &Pedido) -> Result<Command, String> {
     if casa.starts_with(p.dir) { return Err("Este modelo no puede trabajar sobre tu carpeta personal completa. Abre la carpeta del proyecto.".into()); }
     let mut c = Command::new("bwrap");
     c.args(["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/usr", "/usr"]);
-    for (a, b) in [("usr/bin", "/bin"), ("usr/bin", "/sbin"), ("usr/lib", "/lib"), ("usr/lib", "/lib64")] { c.args(["--symlink", a, b]); }
+    // Cada distribución los apunta a un lugar distinto: en Arch /lib64 es usr/lib y en Ubuntu, usr/lib64.
+    for b in ["/bin", "/sbin", "/lib", "/lib64"] { match std::fs::read_link(b) { Ok(a) => { c.arg("--symlink").arg(a).arg(b); } Err(_) => { c.args(["--ro-bind-try", b, b]); } } }
     c.args(["--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
     c.args(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]).arg("--tmpfs").arg(&casa);
     // Antes que las demás: una carpeta que contenga al proyecto no debe dejarlo sin permiso de escritura.
@@ -400,7 +401,7 @@ pub fn catalogo(parte: &str) -> Vec<Proveedor> {
     let armar = |nombre: &str, programa, entrar, r: Result<Vec<Modelo>, String>| {
         let instalado = en_path(programa).is_some();
         let (modelos, falta) = match r { _ if !instalado => (vec![], Some(format!("No se encontró el programa {programa} en este equipo."))), Ok(m) => (m, None), Err(e) => (vec![], Some(e)) };
-        vec![Proveedor { id: parte.into(), nombre: nombre.into(), url: None, propio: false, entrar: (instalado && falta.is_some()).then_some(entrar), modelos, falta, instalado }]
+        vec![Proveedor { id: parte.into(), nombre: nombre.into(), url: None, propio: false, /* Si falta otra cosa, entrar de nuevo no lo arregla. */ entrar: (instalado && falta.as_ref().is_some_and(|f| !f.starts_with("Falta "))).then_some(entrar), modelos, falta, instalado }]
     };
     let sesion = |_| "No tiene una sesión iniciada.".to_string();
     match parte {
@@ -410,8 +411,7 @@ pub fn catalogo(parte: &str) -> Vec<Proveedor> {
             Some(x) => Err(format!("Falta {x}, que NexoADE usa para limitar lo que Antigravity puede tocar.")),
             None => consultar("agy", &["models"]).and_then(|t| modelos_gemini(&t)),
         }),
-        "opencode" => armar("opencode", "opencode", "opencode auth login", falta_caja().and_then(|_| consultar("opencode", &["--version"])).and_then(|v| if v.trim().starts_with("1.") { Ok(()) } else { Err(format!("NexoADE funciona con opencode 1 y tienes la versión {}.", v.trim())) })
-            .and_then(|_| consultar("opencode", &["models", "--verbose"])).and_then(|t| crate::otros::modelos_opencode(&t))),
+        "opencode" => armar("opencode", "opencode", "opencode auth login", falta_caja().and_then(|_| crate::otros::catalogo_opencode())),
         "copilot" => armar("GitHub Copilot", "copilot", "copilot login", falta_caja().and_then(|_| consultar("copilot", &["help", "config"])).and_then(|t| crate::otros::modelos_copilot(&t))),
         _ => crate::abierto::proveedores(|p| en_path(p).is_some()),
     }
