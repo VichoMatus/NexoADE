@@ -1,3 +1,11 @@
+
+
+https://github.com/user-attachments/assets/38d1adcf-0308-4905-80d8-02b23b26fa76
+
+
+
+https://github.com/user-attachments/assets/9bb69966-264d-47ff-b3bc-094d72269481
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="logo/nexoade-blanco.svg">
   <img src="logo/nexoade.svg" width="96" alt="Logo de NexoADE">
