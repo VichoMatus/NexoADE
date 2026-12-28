@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.18.0
+
+- **Chat general:** la primera pestaña, con el logo de NexoADE, es un asistente para lo que quieras: resolver dudas, escribir, estudiar, planificar o arreglar algo de tu computador. No necesita un proyecto. Si hace falta un comando, te lo muestra con una explicación y corre solo si tocas «Ejecutar».
+- **«Probar» ya sabe cómo se abre tu app:** toma el comando que el equipo dejó en el chat o, si no hay, el que corresponde a los archivos del proyecto. La primera vez lo ves y confirmas; después se abre directo. Si es una app web, el navegador se abre solo cuando está lista.
+- **Proyectos sin Git:** en vez de un error, NexoADE te ofrece prepararlo con un botón y el equipo sigue con lo que pediste. Las claves y las dependencias quedan fuera.
+
 ## 0.17.0
 
 - **Los revisores saben qué se acordó:** reciben lo que encargó el Director y tus mensajes anteriores, no solo el último. Así no devuelven algo que tú pediste.

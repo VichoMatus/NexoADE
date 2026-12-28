@@ -553,3 +553,11 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .aviso-fila{gap:20px;margin-right:0}.aviso-fila>button{min-width:92px}
 .acciones-prueba{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .acciones-prueba .borde{color:var(--texto)}
+
+/* Chat general: la primera pestaña, siempre a mano */
+.pestana.general{flex:none;min-width:0;padding:0}
+.pestana.general [role=tab]{padding:0 14px}
+.pestana.general .logo{width:19px;height:19px;opacity:.7}
+.pestana.general.activa .logo,.pestana.general:hover .logo{opacity:1}
+.orden-propuesta .bloque{width:100%;margin:4px 0}.orden-propuesta pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.permiso.orden-propuesta>.bloque{display:block}

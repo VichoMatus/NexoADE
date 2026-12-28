@@ -49,7 +49,8 @@ function cargarDist(){const g=pref('distribucion')||{},ini=[...(pref('lado')===f
   const alDia=n=>{try{if(!hojaDe(n,'prs'))hojaDe(n,'cambios').v.push('prs')}catch{}return n};
   for(const f in FORMAS)dist[f]=valido(alDia(g[f]?.n))?{n:g[f].n,o:(g[f].o||[]).filter(v=>PIEZAS[v]&&v!=='chat')}:{n:Object.values(MODELOS[f])[0](),o:f==='chica'?[]:[...ini]}}
 const guardarDist=()=>pref('distribucion',dist);
-const deApoyo=()=>proyecto?[]:APOYO;
+// En el chat general no hay archivos, cambios ni PRs que mostrar.
+const deApoyo=()=>!proyecto?APOYO:esGeneral(proyecto)?APOYO.slice(1):[];
 const podada=f=>podar(dist[f].n,[...dist[f].o,...deApoyo()]);
 function elegirForma(w,hh){if(dist.modo!=='auto')return dist.modo;
   const cabe=f=>{const[a,b]=minimo(podada(f));return a<=w&&b<=hh},r=w/hh,base=r>1.2?'ancha':r<1.05?'alta':forma==='ancha'?'ancha':'alta';

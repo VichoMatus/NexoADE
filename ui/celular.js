@@ -30,7 +30,7 @@ function inicio(){const e=$('inicio'),grupos=[...new Set([...chats.map(c=>c.repo
 
 function trabajando(m){return vivas(m).map(n=>{const r=rolDe(m,n.rol),k=m.id+n.rol,xs=m.acciones.filter(a=>a.rol===n.rol&&a.t>=n.inicio).slice(-8),ult=xs.at(-1)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
   const d=h('details',{className:'obra',c:r.color,open:mirando.has(k),ontoggle:()=>d.open?mirando.add(k):mirando.delete(k)},h('summary',{},h('span',{className:'punto late'}),h('strong',{},r.nombre),h('time',{'data-inicio':n.inicio},reloj(Math.max(0,ahora(m)-n.inicio))),h('span',{className:'ultima'},ult)),h('ol',{},...xs.map(a=>h('li',{},linea(a.texto)))));return d})}
-function hilo(){const e=$('hilo');if(vista.proyecto){e.replaceChildren(h('p',{className:'vacio-cel'},'¿Qué construimos en ',h('strong',{},nombreDe(vista.proyecto)),'?'));return}
+function hilo(){const e=$('hilo');if(vista.proyecto){e.replaceChildren(h('p',{className:'vacio-cel'},...(esGeneral(vista.proyecto)?[saludoAhora()+'. ¿En qué te ayudo?']:['¿Qué construimos en ',h('strong',{},nombreDe(vista.proyecto)),'?'])));return}
   const m=abierto;if(!m){e.replaceChildren(h('p',{className:'vacio-cel'},'Abriendo el chat'));return}
   const f=[m.id,m.mensajes.length,m.estado].join();if(f!==firma){const otro=!firma.startsWith(m.id+',');firma=f;sigue.poner(m,[...m.mensajes.map((s,i)=>mensaje(m,s,i)),h('div',{id:'obras','aria-live':'off'})],otro)}else sigue.mirar();
   $('obras').replaceChildren(...trabajando(m));sigue.bajar()}

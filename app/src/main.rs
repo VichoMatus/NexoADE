@@ -8,6 +8,7 @@ mod github;
 mod lanzar;
 mod motor;
 mod nucleo;
+mod general;
 mod otros;
 mod prueba;
 mod skills;
@@ -207,7 +208,10 @@ fn abrir_fuera(app: State<App>, id: Option<String>, proyecto: String, ruta: Stri
 #[tauri::command(async)]
 fn abrir_enlace(url: String) -> Result<(), String> { archivos::abrir_enlace(&url) }
 #[tauri::command(async)]
-fn terminal(app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> { archivos::terminal(&raiz(&app, id, proyecto)) }
+fn terminal(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String) -> Result<(), String> {
+    if Path::new(&proyecto) == general::carpeta(&app.datos) { return archivos::terminal(&h.path().home_dir().map_err(|e| e.to_string())?); }
+    archivos::terminal(&raiz(&app, id, proyecto))
+}
 
 fn halladas(h: &AppHandle, proyecto: &str, elegidas: &BTreeMap<String, skills::Uso>) -> Vec<skills::Skill> {
     h.path().home_dir().map(|casa| skills::buscar(&casa, Path::new(proyecto), elegidas)).unwrap_or_default()
@@ -260,15 +264,16 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     let mut roles = app.roles.lock().unwrap().clone();
     let ajustes = app.ajustes.lock().unwrap().clone();
     let mut config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
+    let en_general = Path::new(&proyecto) == general::carpeta(&app.datos);
     let casa = h.path().home_dir().map_err(|e| e.to_string())?;
     // Se comprueban de nuevo: el archivo de ajustes pudo cambiar por fuera. Las que ya no están se ignoran.
     config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| d.display().to_string())).collect::<Result<_, _>>()?;
     if imagenes.len() > nucleo::MAX_IMAGENES { return Err(format!("Puedes adjuntar hasta {} imágenes por mensaje.", nucleo::MAX_IMAGENES)); }
     for i in &imagenes { simple(i)?; }
-    config.halladas = halladas(&h, &proyecto, &config.skills);
+    if !en_general { config.halladas = halladas(&h, &proyecto, &config.skills); }
     // El Consultor ayuda, pero no hace falta: sin un modelo que busque, el equipo trabaja sin él.
     for r in roles.iter_mut().filter(|r| r.tipo == nucleo::Tipo::Consultor) { r.activo &= motor::busca(&r.motor) && ajustes.proveedores.contains(&r.motor); }
-    if let Some(r) = roles.iter().find(|r| r.activo && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && (r.tipo != nucleo::Tipo::Probador || config.con_fotos()) && !ajustes.proveedores.contains(&r.motor)) {
+    if let Some(r) = roles.iter().find(|r| r.activo && (!en_general || r.tipo.en_general()) && (r.tipo != nucleo::Tipo::Tutor || config.aprender) && (r.tipo != nucleo::Tipo::Probador || config.con_fotos()) && !ajustes.proveedores.contains(&r.motor)) {
         return Err(format!("{} usa un modelo que no está conectado. Elige otro en el equipo o conéctalo en Ajustes.", r.nombre));
     }
     let c = match &id { Some(id) => app.buscar(id)?, None => Corrida::crear(Path::new(&proyecto), &app.datos, Arc::new(motor::Agentes), aviso(h, &app.datos))? };
@@ -305,7 +310,7 @@ fn probar(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<()
     if app.probando.tiene(&id) { return Err("La app ya está abierta.".into()); }
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden }));
     let marca = format!("{id}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
-    let r = app.probando.abrir(&id, &marca, &orden, Path::new(&dir), &app.datos.join(format!("prueba-{marca}.log")));
+    let r = app.probando.abrir(&id, &marca, &orden, Path::new(&dir), &app.datos.join(format!("prueba-{marca}.log")), &|u| { let _ = archivos::abrir_enlace(u); });
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": false }));
     c.anotar_prueba(&orden, &marca, r?);
     Ok(())
@@ -315,7 +320,27 @@ fn cerrar_prueba(app: State<App>, id: String) { app.probando.cerrar(&id); }
 #[tauri::command(async)]
 fn cerrar_restos(marca: String) { lanzar::cerrar_restos(&marca); }
 #[tauri::command(async)]
-fn prueba_sugerida(proyecto: String) -> Option<String> { lanzar::sugerir(Path::new(&proyecto)) }
+fn prueba_sugerida(app: State<App>, id: String) -> Result<Option<String>, String> {
+    let m = app.buscar(&id)?.foto();
+    // La app puede existir solo en la copia del equipo.
+    let dir = PathBuf::from(m.worktree.unwrap_or(m.repo));
+    Ok(m.como_abrir.map(|o| lanzar::con_dependencias(&o, &dir)).or_else(|| lanzar::sugerir(&dir)))
+}
+/// La carpeta del chat el chat general.
+#[tauri::command]
+fn equipo_local(app: State<App>) -> Result<String, String> { let d = general::carpeta(&app.datos); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?; Ok(d.display().to_string()) }
+/// La persona aprobó el comando que propuso el Director en el chat general. Solo se puede desde el computador.
+#[tauri::command(async)]
+fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<(), String> {
+    let c = app.buscar(&id)?;
+    c.aprobar(&orden)?;
+    let r = enviar(h.clone(), h.state(), Some(id), c.foto().repo, "Ejecútalo.".into(), false, vec![]);
+    if r.is_err() { c.desaprobar(); }
+    r.map(|_| ())
+}
+/// Crea el repositorio Git del proyecto de ese chat, con un primer commit.
+#[tauri::command(async)]
+fn preparar_git(app: State<App>, id: String) -> Result<(), String> { nucleo::preparar_git(Path::new(&app.buscar(&id)?.foto().repo)) }
 #[tauri::command(async)]
 fn sonar(app: State<App>, atencion: bool) -> Result<(), String> { avisos::sonar(&app.datos, atencion) }
 /// Al tocar la notificación, la ventana vuelve al frente con ese chat.
@@ -388,7 +413,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
     match orden {
         "estado" => {
             let fotos: Vec<Mision> = app.misiones.lock().unwrap().values().map(|c| c.foto()).collect();
-            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || x.sin_commit > 0), "actualizada": m.actualizada,
+            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || x.sin_commit > 0 || x.sin_git || x.orden.is_some()), "actualizada": m.actualizada,
                 "vivos": m.notas.iter().filter(|n| n.fin.is_none()).filter_map(|n| m.roles.iter().find(|r| r.id == n.rol)).map(|r| json!({ "nombre": r.nombre, "color": r.color })).collect::<Vec<_>>() })).collect();
             let abierto = texto("abierto").and_then(|i| fotos.into_iter().find(|m| m.id == i)).map(|mut m| {
                 let sobran = m.acciones.len().saturating_sub(80);
@@ -407,6 +432,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
         }
         "pendientes" => pendientes(h.state(), id()?).map(|v| celular::Salida::Json(json!(v))),
         "guardar_mios" => guardar_mios(h.state(), id()?, texto("titulo").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
+        "preparar_git" => preparar_git(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
         "seguir_sin_mios" => seguir_sin_mios(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
         "permitir_carpeta" => permitir(h, &app, &id()?, &texto("carpeta").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
         "detener" => { app.buscar(&id()?)?.detener(); Ok(celular::Salida::Json(json!(true))) }
@@ -480,7 +506,7 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![equipo_local, ejecutar_orden, preparar_git, probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

@@ -1,7 +1,10 @@
 // Cómo se dibuja una conversación. Lo comparten la app y la página del celular.
 // Cada una define aparte: enlace, respuestasPr, intentar, chat y respuestas.
 const COLORES=['verde','lila','ambar','azul','coral','cian'],ESFUERZOS={none:'Sin razonar',low:'Bajo',medium:'Medio',high:'Alto',xhigh:'Muy alto',max:'Máximo',ultra:'Ultra',on:'Razonando'};
-const nombreDe=r=>r.split('/').filter(Boolean).pop()||r;
+// El chat general no tiene proyecto: es una carpeta vacía en los datos de NexoADE.
+const esGeneral=r=>/\/dev\.nexoade\.escritorio\/general$/.test(r||'');
+const nombreDe=r=>esGeneral(r)?'Chat general':r.split('/').filter(Boolean).pop()||r;
+const saludoAhora=()=>{const x=new Date().getHours();return x>=5&&x<12?'Buenos días':x>=12&&x<20?'Buenas tardes':'Buenas noches'};
 const colorDe=r=>COLORES[[...r].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%COLORES.length];
 const siglas=r=>{const n=nombreDe(r),p=n.match(/[A-ZÁÉÍÓÚÑ]?[a-záéíóúñ0-9]+|[A-ZÁÉÍÓÚÑ]+/g)||[n];return(p.length>1?p[0][0]+p[1][0]:n.slice(0,2)).toUpperCase()};
 const reloj=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
@@ -87,6 +90,15 @@ function sinCommit(m,s,i){if(!s.sin_commit||i!==m.mensajes.length-1||m.estado===
   const bs=[],haz=f=>intentar(async()=>{bs.forEach(b=>b.disabled=true);try{await f()}finally{bs.forEach(b=>b.disabled=false)}}),sigue=texto=>invoke('enviar',{id:m.id,proyecto:m.repo,texto,entrevista:m.entrevista,imagenes:[]});
   bs.push(h('button',{type:'button',className:'blanco',onclick:haz(async()=>{await invoke('guardar_mios',{id:m.id,titulo:titulo.value});await sigue('Guardé mis cambios en un commit. Sigue con lo que te pedí.')})},'Guardar en un commit y seguir'),h('button',{type:'button',className:'borde',onclick:haz(async()=>{await invoke('seguir_sin_mios',{id:m.id});await sigue('Sigue sin mis cambios sin commit.')})},'Seguir sin ellos'));
   return h('div',{className:'permiso',role:'group','aria-label':'Cambios sin commit'},h('strong',{},s.sin_commit===1?'Tienes un archivo sin commit':`Tienes ${s.sin_commit} archivos sin commit`),lista,aviso,titulo,h('p',{className:'tenue'},'El commit queda en tu rama actual, solo en tu computador. No se sube a GitHub.'),h('div',{},...bs))}
+// Un proyecto sin Git se prepara aquí mismo, en vez de mandar a la persona a la terminal.
+function sinGit(m,s,i){if(!s.sin_git||i!==m.mensajes.length-1||m.estado==='viva')return null;
+  const b=h('button',{type:'button',className:'blanco',onclick:intentar(async()=>{b.disabled=true;b.textContent='Preparando';try{await invoke('preparar_git',{id:m.id});await invoke('enviar',{id:m.id,proyecto:m.repo,texto:'Listo, ya usa Git. Sigue con lo que te pedí.',entrevista:m.entrevista,imagenes:[]});if(typeof leerRepo==='function')leerRepo()}finally{b.disabled=false;b.textContent='Preparar y seguir'}})},'Preparar y seguir');
+  return h('div',{className:'permiso',role:'group','aria-label':'Preparar el proyecto'},h('strong',{},'NexoADE lo prepara por ti'),h('p',{className:'tenue'},'Crea un repositorio Git en esta carpeta y guarda tus archivos en un primer commit. Queda solo en tu computador: no se sube a GitHub. Las claves y las dependencias no se incluyen.'),h('div',{},b))}
+// El comando que propone el Director en el chat general. Se aprueba solo en el computador, viéndolo completo.
+function ordenPropuesta(m,s,i){const o=s.orden;if(!o)return null;const vigente=i===m.mensajes.length-1&&m.estado!=='viva',aqui=typeof abrirTerminal==='function';
+  if(!vigente)return h('div',{className:'orden-propuesta'},bloque(o.orden));
+  const e=h('div',{className:'permiso orden-propuesta',role:'group','aria-label':'Comando por aprobar'},h('strong',{},'¿Ejecutar este comando en tu computador?'),o.para?h('p',{className:'tenue'},o.para):null,bloque(o.orden),h('p',{className:'nota'},aqui?'Corre con tus permisos. El resultado se le envía al modelo del Director.':'Apruébalo en tu computador.'),
+    aqui?h('div',{},...[['Ejecutar','blanco',()=>invoke('ejecutar_orden',{id:m.id,orden:o.orden})],['No ejecutar','borde',()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:'No lo ejecutes. Busca otra forma o explícame más.',entrevista:false,imagenes:[]})]].map(([t,c,f])=>h('button',{type:'button',className:c,onclick:intentar(async()=>{const bs=e.querySelectorAll('div>button');bs.forEach(x=>x.disabled=true);try{await f()}finally{bs.forEach(x=>x.disabled=false)}})},t))):null);return e}
 // Las carpetas que el equipo pidió desde tu último mensaje, juntas al final de lo que dijo.
 function permiso(m,i){const desde=m.mensajes.findLastIndex(x=>x.rol==='yo'),con=x=>x.acceso?.length;if(!con(m.mensajes[i])||i!==m.mensajes.findLastIndex(con)||i<desde||m.estado==='viva')return null;
   const cs=[...new Set(m.mensajes.slice(desde).flatMap(x=>x.acceso||[]))],una=cs.length===1,lista=cs.join(', '),seguir=(b,f)=>intentar(async()=>{const bs=b().querySelectorAll('button');bs.forEach(x=>x.disabled=true);try{await f()}finally{bs.forEach(x=>x.disabled=false)}});
@@ -94,8 +106,8 @@ function permiso(m,i){const desde=m.mensajes.findLastIndex(x=>x.rol==='yo'),con=
     h('div',{},h('button',{type:'button',className:'blanco',onclick:seguir(()=>e,async()=>{for(const carpeta of cs)await invoke('permitir_carpeta',{id:m.id,carpeta});await invoke('enviar',{id:m.id,proyecto:m.repo,texto:`Ya puedes leer ${lista}\nSigue con lo que te pedí.`,entrevista:m.entrevista,imagenes:[]})})},'Permitir y seguir'),
       h('button',{type:'button',className:'borde',onclick:seguir(()=>e,()=>invoke('enviar',{id:m.id,proyecto:m.repo,texto:`No te daré acceso a ${lista}\nSigue sin eso y dime qué cambia.`,entrevista:m.entrevista,imagenes:[]}))},'No permitir')));return e}
 function mensaje(m,s,i){const r=rolDe(m,s.rol);if(s.rol==='yo')return h('article',{className:'msj yo'},s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,botonCopiar(s.texto,'Copiar mensaje'),...plegable(s.texto,m.id+'/'+i),s.skills?.length?h('ul',{className:'usadas','aria-label':'Skills usadas'},...s.skills.map(u=>h('li',{title:u.porque},icono('skill'),u.nombre))):null);
-    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'),sinCommit(m,s,i),trasProbar(m,s,i));
-    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,permiso(m,i),...(s.prs?.length?respuestasPr(m,i):[]))}
+    if(!r)return h('article',{className:'msj sistema'+(s.alerta?' alerta':'')},documento(s.texto),botonCopiar(s.texto,'Copiar mensaje'),sinCommit(m,s,i),sinGit(m,s,i),trasProbar(m,s,i));
+    return h('article',{className:'msj'+(s.alerta?' alerta':''),c:r.color},h('header',{},h('span',{className:'punto'}),r.nombre,s.alerta?' devolvió el trabajo':'',botonCopiar(textoDe(s),'Copiar mensaje')),s.leccion?leccion(s.leccion,m.id+'/'+i):['control','probador'].includes(r.tipo)?revision(s.texto,m.id+'/'+i):documento(s.texto),s.imagenes?.length?h('div',{className:'fotos'},...s.imagenes.map(n=>fotoDe(m.id,n))):null,s.entrevista?entrevista(m,s.entrevista,i):null,permiso(m,i),ordenPropuesta(m,s,i),...(s.prs?.length?respuestasPr(m,i):[]))}
 
 /* Al escribir: las listas se sangran y siguen solas, y Ctrl+B y Ctrl+I marcan lo seleccionado */
 const PUNTO=/^([ \t]*)([-*•]|\d+[.)])([ \t]+)(.*)$/;

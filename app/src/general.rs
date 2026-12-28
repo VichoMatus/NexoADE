@@ -1,0 +1,62 @@
+//! El chat general: un asistente para cualquier cosa, sin un proyecto abierto. También puede ayudar con el computador.
+//! Ningún agente ejecuta nada aquí: propone un comando y NexoADE lo corre solo si la persona lo aprueba, igual que si lo escribiera en su terminal.
+use crate::lanzar::final_de;
+use crate::motor::Control;
+use crate::prueba::{rutas, ultimo};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Carpeta vacía donde queda el Director: aquí no hay un proyecto que leer.
+pub fn carpeta(datos: &Path) -> PathBuf { datos.join("general") }
+
+/// Lo que ayuda a no proponer comandos de otro sistema.
+pub fn sistema() -> String {
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let nombre = os.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_string();
+    let de = |k: &str| std::env::var(k).unwrap_or_else(|_| "desconocido".into());
+    format!("Sistema: {nombre}. Escritorio: {}. Sesión: {}. Shell de la persona: {}.", de("XDG_CURRENT_DESKTOP"), de("XDG_SESSION_TYPE"), de("SHELL"))
+}
+
+/// La persona aprueba lo que ve: un comando con caracteres invisibles podría hacer otra cosa.
+pub fn legible(orden: &str) -> bool {
+    orden.len() <= 4_000 && !orden.chars().any(|c| c.is_control() && c != '\n' && c != '\t' || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}'))
+}
+
+/// Corre el comando en la carpeta personal y espera. Devuelve su código y lo último que escribió.
+pub fn correr(orden: &str, casa: &Path, registro: &Path, control: &Control) -> Result<(Option<i32>, String), String> {
+    // A un archivo y no a una tubería: un programa que quede abierto la mantendría ocupada.
+    let f = std::fs::File::create(registro).map_err(|e| e.to_string())?;
+    let mut c = Command::new("sh");
+    c.args(["-c", orden]).current_dir(casa).env("NO_COLOR", "1").env("PAGER", "cat").env("SYSTEMD_PAGER", "cat").process_group(0).stdin(Stdio::null()).stderr(f.try_clone().map_err(|e| e.to_string())?).stdout(f);
+    if let Ok(p) = std::env::join_paths(rutas(casa)) { c.env("PATH", p); }
+    let h = control.registrar(c.spawn().map_err(|e| format!("No se pudo ejecutar el comando: {e}"))?);
+    let codigo = loop {
+        match h.lock().unwrap().try_wait() { Ok(None) => {} Ok(Some(e)) => break e.code().or(e.signal().map(|s| 128 + s)), Err(_) => break None }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let salida = ultimo(&final_de(registro));
+    let _ = std::fs::remove_file(registro);
+    Ok((codigo, salida))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn corre_y_se_puede_detener() {
+        let d = std::env::temp_dir().join(format!("nexoade-general-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let r = d.join("registro");
+        let (codigo, salida) = correr("pwd; echo ay >&2; exit 3", &d, &r, &Control::default()).unwrap();
+        assert_eq!((codigo, salida), (Some(3), format!("{}\nay", d.display())));
+        assert!(!r.exists());
+        let control = Control::default();
+        let t = std::time::Instant::now();
+        std::thread::scope(|s| { s.spawn(|| { std::thread::sleep(std::time::Duration::from_millis(200)); control.cancelar(); }); correr("sleep 30", &d, &r, &control).unwrap(); });
+        assert!(t.elapsed().as_secs() < 5);
+        assert!(legible("df -h\n\tls ~/Descargas/ñandú") && !legible("ls \u{202e}fr- mr") && !legible("a\rb") && !legible("x\u{200b}y"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
