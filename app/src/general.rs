@@ -23,6 +23,20 @@ pub fn legible(orden: &str) -> bool {
     orden.len() <= 4_000 && !orden.chars().any(|c| c.is_control() && c != '\n' && c != '\t' || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}'))
 }
 
+/// Los comandos que un mensaje trae en bloques de terminal, uno por bloque. La pantalla los separa igual: `documento` en texto.js.
+pub fn bloques(texto: &str) -> Vec<String> {
+    let (mut v, mut dentro) = (vec![], None::<(bool, Vec<&str>)>);
+    for l in texto.split('\n') {
+        match &mut dentro {
+            Some(_) if l.trim_end_matches([' ', '\t']) == "```" => if let Some((true, b)) = dentro.take() { v.push(b.join("\n").trim_end().to_string()) },
+            Some((_, b)) => b.push(l),
+            None => if let Some(x) = l.strip_prefix("```") { dentro = Some((matches!(x.trim().to_lowercase().as_str(), "bash" | "sh" | "shell" | "zsh"), vec![])) },
+        }
+    }
+    v.retain(|b| !b.is_empty());
+    v
+}
+
 /// Corre el comando en la carpeta personal y espera. Devuelve su código y lo último que escribió.
 pub fn correr(orden: &str, casa: &Path, registro: &Path, control: &Control) -> Result<(Option<i32>, String), String> {
     // A un archivo y no a una tubería: un programa que quede abierto la mantendría ocupada.
@@ -58,5 +72,6 @@ mod pruebas {
         assert!(t.elapsed().as_secs() < 5);
         assert!(legible("df -h\n\tls ~/Descargas/ñandú") && !legible("ls \u{202e}fr- mr") && !legible("a\rb") && !legible("x\u{200b}y"));
         let _ = std::fs::remove_dir_all(d);
+        assert_eq!(bloques("a\n```bash\nls\n\npwd\n```\n```\nx\n```\n```sh \ndu\n``` \n```bash\nsin cerrar"), ["ls\n\npwd", "du"]);
     }
 }

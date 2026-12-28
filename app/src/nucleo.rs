@@ -181,7 +181,7 @@ pub struct Pase { pub de: String, pub a: String, pub t: f64 }
 pub struct Revisado { pub numero: u64, pub cabeza: String }
 /// `marca` permite cerrar lo que la app dejó abierto.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Prueba { pub falla: bool, pub quedaron: usize, pub marca: String }
+pub struct Prueba { pub falla: bool, pub quedaron: usize, pub marca: String, /** Fue un comando del chat, no la app. */ #[serde(default)] pub comando: bool }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Mensaje { /** Los que la persona puede aprobar o devolver desde esta respuesta. */ pub prs: Vec<Revisado>, pub t: f64, pub rol: String, pub texto: String, pub alerta: bool, pub leccion: Option<Leccion>, pub entrevista: Option<Entrevista>, /** Las que se usaron para responder este mensaje. */ pub skills: Vec<Usada>, /** Nombres de los archivos adjuntos. */ pub imagenes: Vec<String>, /** Carpetas de fuera del proyecto que el agente pidió leer. */ pub acceso: Vec<String>, /** Cuántos archivos de la persona siguen sin commit: el equipo espera que decida qué hacer con ellos. */ pub sin_commit: usize, /** Cómo le fue a la app cuando la persona la probó. */ pub prueba: Option<Prueba>, /** El proyecto no tiene Git o ningún commit: el equipo espera que la persona acepte prepararlo. */ pub sin_git: bool, /** Comando que el Director propone en el chat general. Corre solo si ella lo aprueba. */ pub orden: Option<Orden> }
@@ -338,7 +338,7 @@ fn milis() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_mil
 
 pub type Aviso = Arc<dyn Fn(&Mision) + Send + Sync>;
 
-pub struct Corrida { mision: Mutex<Mision>, tramo: Mutex<(Instant, f64)>, control: Mutex<Arc<Control>>, datos: PathBuf, motor: Arc<dyn Motor>, avisar: Aviso, /** El comando de el chat general que la persona acaba de aprobar. */ aprobada: Mutex<Option<String>> }
+pub struct Corrida { mision: Mutex<Mision>, tramo: Mutex<(Instant, f64)>, control: Mutex<Arc<Control>>, datos: PathBuf, motor: Arc<dyn Motor>, avisar: Aviso, /** El comando del chat general que la persona acaba de aprobar. */ aprobada: Mutex<Option<String>> }
 
 enum Corte { Fallo(String), Detenida }
 /// Lo que se vio al abrir la app. `Fotos` trae su descripción para el Probador.
@@ -405,11 +405,19 @@ impl Corrida {
         texto
     }
     pub fn es_general(&self) -> bool { Path::new(&self.mision.lock().unwrap().repo) == general::carpeta(&self.datos) }
-    /// La persona acepta el comando propuesto. Solo vale el del último mensaje, que es el que está viendo.
-    pub fn aprobar(&self, orden: &str) -> Result<(), String> {
+    /// Si ese comando está en lo que el Director o quien programa dijo desde el último mensaje de la persona, tal como ella lo ve.
+    pub fn propuso(&self, orden: &str) -> Result<(), String> {
         let m = self.foto();
         if m.estado == Estado::Viva { return Err("Espera a que termine lo que está en curso.".into()); }
-        if !self.es_general() || m.mensajes.last().and_then(|x| x.orden.as_ref()).is_none_or(|o| o.orden != orden) { return Err("Ese comando ya no es el que propuso el Director.".into()); }
+        let dirige = |x: &Mensaje| m.roles.iter().any(|r| r.id == x.rol && (r.tipo == Tipo::Director || r.tipo.edita()));
+        if !m.mensajes.iter().rev().take_while(|x| x.rol != "yo").filter(|x| dirige(x)).any(|x| x.orden.as_ref().is_some_and(|o| o.orden == orden) || general::bloques(&x.texto).iter().any(|b| b == orden)) { return Err("Ese comando ya no es uno de los que propuso el equipo.".into()); }
+        if !general::legible(orden) { return Err("Ese comando es demasiado largo o tiene caracteres invisibles. Pide otro.".into()); }
+        Ok(())
+    }
+    /// La persona pide en el chat general que NexoADE corra ese comando y el Director siga con el resultado.
+    pub fn aprobar(&self, orden: &str) -> Result<(), String> {
+        if !self.es_general() { return Err("Eso es solo del chat general.".into()); }
+        self.propuso(orden)?;
         *self.aprobada.lock().unwrap() = Some(orden.into());
         Ok(())
     }
@@ -661,7 +669,7 @@ impl Corrida {
         let director = m.roles.iter().find(|r| r.tipo == Tipo::Director && r.activo).ok_or_else(|| "Falta un rol en el equipo.".to_string())?;
         let consultor = m.roles.iter().find(|r| r.tipo == Tipo::Consultor && r.activo);
         let mut prompt = format!("Trabajas dentro de NexoADE {}, una app de escritorio. Eres {} y este es el chat general: aquí eres un asistente para cualquier cosa que la persona necesite, como conversar, resolver dudas, escribir, estudiar, ordenar ideas, planificar o ayudarla con sus archivos y su computador. No hay un proyecto abierto. Responde en su idioma, natural y directo, con el largo que pida la pregunta. No lleves la conversación hacia el computador ni hacia programar si no viene al caso. {}\n\n\
-Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comandos ni ver la pantalla o los archivos por tu cuenta. Solo si lo que pide necesita mirar o cambiar algo en su computador, pon el comando en «orden»: la persona lo ve completo, decide con un botón si se ejecuta, y tú recibes la salida para seguir. No le pidas que lo copie en una terminal ni que te pegue resultados. Una propuesta por respuesta. Para eso:\n\
+Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comandos ni ver la pantalla o los archivos por tu cuenta. Solo si lo que pide necesita mirar o cambiar algo en su computador, pon el comando en «orden»: la persona lo ve completo y elige con un botón si lo ejecuta NexoADE, y entonces tú recibes la salida, o si lo ejecuta ella en su terminal. No le expliques cómo hacerlo. Si lo ejecutó ella y necesitas saber qué mostró, pregúntaselo. Una propuesta por respuesta. Para eso:\n\
 - Si algo falla, primero averigua la causa con comandos que solo miran, y recién después propone el arreglo. Junta varias consultas en un mismo comando si sirven para lo mismo.\n\
 - Corre con `sh` en su carpeta personal, con sus permisos, y nadie puede responder preguntas: usa opciones como `-y` o `--no-pager`. Si necesita ser administrador, usa `pkexec`, que muestra una ventana para la clave; `sudo` no funciona. Para abrir un programa que queda abierto usa `setsid -f`.\n\
 - Elige lo más acotado y reversible. Antes de cambiar un archivo de configuración, haz una copia al lado. No borres datos personales ni formatees; si de verdad hiciera falta, explica el riesgo y qué se pierde.\n\
@@ -1166,6 +1174,15 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         if !m.guardado || m.hay_cambios { return Err("Primero guarda los cambios en su rama.".into()); }
         Ok(m)
     }
+    /// Deja en el chat el resultado de un comando que la persona le pidió ejecutar a NexoADE.
+    pub fn anotar_comando(&self, orden: &str, marca: &str, f: crate::lanzar::Fin) {
+        let falla = !f.detenida && f.codigo != Some(0);
+        let cierre = if f.detenida { "Lo detuviste.".into() } else { match f.codigo { Some(0) => "Terminó bien.".into(), Some(c) => format!("Terminó con un error (código {c})."), None => "Se cerró de forma inesperada.".to_string() } };
+        let restos = if f.quedaron.is_empty() { String::new() } else { format!(" Quedaron abiertos: {}.", f.quedaron.iter().map(|(p, n)| format!("`{n}` ({p})")).collect::<Vec<_>>().join(", ")) };
+        let salida = match recorte_final(&f.salida, if falla { 6_000 } else { 1_500 }) { "" => "(no escribió nada)".into(), s => s.replace("```", "'''") };
+        let prueba = Some(Prueba { falla, quedaron: f.quedaron.len(), marca: marca.into(), comando: true });
+        self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: format!("NexoADE ejecutó `{}`. {cierre}{restos}\n```\n{salida}\n```", crate::motor::corto(orden)), alerta: falla, prueba, ..Default::default() }));
+    }
     /// Deja en el chat cómo le fue a la app que la persona abrió con «Probar».
     pub fn anotar_prueba(&self, orden: &str, marca: &str, f: crate::lanzar::Fin) {
         let mal = !f.detenida && f.codigo != Some(0);
@@ -1175,7 +1192,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         let falla = mal || !f.quedaron.is_empty();
         let salida = recorte_final(&f.salida, if falla { 6_000 } else { 1_500 });
         let bloque = if salida.is_empty() { String::new() } else { format!("\n\nLo último que escribió:\n```\n{}\n```", salida.replace("```", "'''")) };
-        let prueba = Some(Prueba { falla, quedaron: f.quedaron.len(), marca: marca.into() });
+        let prueba = Some(Prueba { falla, quedaron: f.quedaron.len(), marca: marca.into(), comando: false });
         self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: "nexoade".into(), texto: format!("Probaste la app con `{orden}` durante {tiempo}. {cierre} {restos} NexoADE no puede ver si apareció en pantalla: eso solo lo sabes tú.{bloque}"), alerta: falla, prueba, ..Default::default() }));
     }
     pub fn anotar_pr(&self, pr: u64) {
@@ -1214,13 +1231,14 @@ fn contexto_app(m: &Mision, rol: &Rol, dir: &Path) -> String {
     let comprueba = match m.proyecto.verificar.trim() { "" => "puede correr un comando tras cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. Este proyecto aún no tiene uno: se activa en las opciones del proyecto, en «Revisión y fotos»".to_string(), v => format!("corre `{v}` tras cada cambio y devuelve el trabajo si falla") };
     let pueden: Vec<&str> = m.roles.iter().filter(|r| r.activo && r.tipo.edita() && crate::motor::ejecuta(&r.motor)).map(|r| r.nombre.as_str()).collect();
     let comandos = if pueden.is_empty() { "con los modelos de hoy, nadie del equipo los ejecuta; lo hace la app al comprobar".to_string() } else { format!("{} puede ejecutarlos dentro de una caja, por ejemplo para compilar o correr pruebas, sin abrir ventanas en la pantalla de la persona. Los demás solo leen", pueden.join(" y ")) };
+    let donde = if m.worktree.is_some() { "la copia de trabajo" } else { "la carpeta del proyecto" };
     let fotos = if m.proyecto.con_fotos() { "fotografía la app web tras cada cambio, si está en el equipo" } else { "no participa en este proyecto, aunque la persona lo tenga en su equipo: solo sirve para apps web y necesita un comando y una dirección en «Revisión y fotos»" };
     let abre = match m.proyecto.probar.trim() { "" => String::new(), v => format!("Hoy la abre con `{v}`.") };
     format!("Dónde estás: trabajas dentro de NexoADE {}, una app de escritorio donde una persona dirige un equipo de agentes desde un chat. Tú eres {}. Equipo activo: {equipo}. Estás en {}, {lugar}.\n\nLo que hace la app, para que nadie lo haga a mano:\n\
 - Comprobar: {comprueba}.\n\
 - Poner al día la copia: recibe sola los commits nuevos de la persona al empezar cada mensaje. Si ella tiene cambios sin commit, le ofrece guardarlos con un botón.\n\
 - «Probar»: abre la app real en la sesión de la persona, desde la copia, y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando. Una advertencia en su registro no es la causa de un problema solo por aparecer ahí. Que abra y cierre sin errores no prueba que se haya visto ni que funcione: no lo des por comprobado hasta que ella lo diga. {abre} Para decir con qué comando se abre, o corregirlo, el Director o quien programa agrega al final de su respuesta una línea aparte con «Probar: » y el comando completo: el botón lo toma de ahí y la persona no tiene que escribirlo. Corre en una copia limpia, desde la carpeta principal, así que incluye instalar las dependencias, por ejemplo `bun install && bun run dev`. No agregues esperas ni `xdg-open`: si la app escribe su dirección local, NexoADE abre el navegador.\n\
-- Comandos: {comandos}.\n\
+- Comandos: {comandos}. Si la persona tiene que ejecutar uno, el Director o quien programa lo escribe completo en un bloque ```bash aparte, sin `$` ni la salida esperada: bajo el bloque ella elige si lo ejecuta NexoADE, que deja el resultado en el chat, o ella misma en su terminal. Parte en {donde}, así que no uses `cd` para llegar ahí. No sirve para respuestas interactivas. Usa esos bloques solo para lo que ella deba ejecutar.\n\
 - Fotos: el Probador {fotos}.\n\
 - «Guardar en rama»: hace el commit. «Crear PR»: sube la rama a GitHub.\n\n\
 Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display())
@@ -1845,8 +1863,18 @@ mod pruebas {
         decirle(&c, "¿Hola?");
         c.decir("senior", "Quedó.\nProbar: bun install && bun run dev", false);
         assert_eq!(c.foto().como_abrir.as_deref(), Some("bun install && bun run dev"));
-        c.decir("seguridad", "Probar: npm run dev", false);
+        c.decir("seguridad", "Probar: npm run dev\n```bash\nrm x\n```", false);
         assert_eq!(c.foto().como_abrir.as_deref(), Some("bun install && bun run dev"), "quien revisa no lo cambia");
+        // Un bloque para ejecutar vale si lo escribió quien dirige o programa, y hasta el siguiente mensaje de la persona.
+        c.decir("senior", "Instala esto:\n```bash\nnpm i\nnpm test\n```\ny mira:\n```js\nlet a\n```", false);
+        assert!(c.propuso("npm i\nnpm test").is_ok());
+        for no in ["npm i", "let a", "rm x"] { assert!(c.propuso(no).is_err(), "{no}"); }
+        c.anotar_comando("npm i\nnpm test", "x", crate::lanzar::Fin { segundos: 2, codigo: Some(1), detenida: false, quedaron: vec![], salida: "falta x".into() });
+        let u = c.foto().mensajes.pop().unwrap();
+        assert!(u.alerta && u.prueba.unwrap().comando && u.texto.ends_with("(código 1).\n```\nfalta x\n```"));
+        assert!(c.propuso("npm i\nnpm test").is_ok(), "se puede repetir");
+        decirle(&c, "¿Y ahora?");
+        assert!(c.propuso("npm i\nnpm test").is_err());
     }
 
     /// `sin-a` y `sin-b` nunca tienen tokens. `sin-a` alcanza a escribir un archivo antes de cortarse.

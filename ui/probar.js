@@ -1,7 +1,7 @@
 // «Probar»: abre la app real desde la copia del equipo y deja en el chat cómo le fue.
 
 const probando=new Map;
-listen('probando',({payload:{id,si,orden}})=>{si?probando.set(id,orden):probando.delete(id);componer()});
+listen('probando',({payload:{id,si,orden}})=>{si?probando.set(id,orden):probando.delete(id);componer();if(chat()?.id===id)hilo(true)});
 function botonProbar(m){if(!m.worktree)return null;if(probando.has(m.id))return h('button',{className:'azul',title:'Se abrió con: '+probando.get(m.id),onclick:intentar(()=>invoke('cerrar_prueba',{id:m.id}))},'Cerrar la app');
   const orden=ajustes.proyectos[m.repo]?.probar?.trim();
   return h('button',{title:orden?'Abre la app con: '+orden:'Abre la app con los cambios del equipo, antes de guardarlos',onclick:()=>probarApp(m)},'Probar')}

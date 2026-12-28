@@ -307,13 +307,18 @@ fn probar(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<()
     let m = c.foto();
     if m.estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
     let dir = m.worktree.ok_or("Este chat no tiene cambios para probar.")?;
-    if app.probando.tiene(&id) { return Err("La app ya está abierta.".into()); }
+    let (marca, fin) = lanzar_en(&h, &app, &id, &orden, &dir)?;
+    c.anotar_prueba(&orden, &marca, fin);
+    Ok(())
+}
+/// Corre algo de la persona en el proyecto y espera a que se cierre.
+fn lanzar_en(h: &AppHandle, app: &App, id: &str, orden: &str, dir: &str) -> Result<(String, lanzar::Fin), String> {
+    if app.probando.tiene(id) { return Err("Ya hay algo abierto desde este chat. Ciérralo antes.".into()); }
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden }));
     let marca = format!("{id}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
-    let r = app.probando.abrir(&id, &marca, &orden, Path::new(&dir), &app.datos.join(format!("prueba-{marca}.log")), &|u| { let _ = archivos::abrir_enlace(u); });
+    let r = app.probando.abrir(id, &marca, orden, Path::new(dir), &app.datos.join(format!("prueba-{marca}.log")), &|u| { let _ = archivos::abrir_enlace(u); });
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": false }));
-    c.anotar_prueba(&orden, &marca, r?);
-    Ok(())
+    Ok((marca, r?))
 }
 #[tauri::command]
 fn cerrar_prueba(app: State<App>, id: String) { app.probando.cerrar(&id); }
@@ -326,13 +331,20 @@ fn prueba_sugerida(app: State<App>, id: String) -> Result<Option<String>, String
     let dir = PathBuf::from(m.worktree.unwrap_or(m.repo));
     Ok(m.como_abrir.map(|o| lanzar::con_dependencias(&o, &dir)).or_else(|| lanzar::sugerir(&dir)))
 }
-/// La carpeta del chat el chat general.
+/// La carpeta del chat general.
 #[tauri::command]
 fn equipo_local(app: State<App>) -> Result<String, String> { let d = general::carpeta(&app.datos); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?; Ok(d.display().to_string()) }
-/// La persona aprobó el comando que propuso el Director en el chat general. Solo se puede desde el computador.
+/// La persona pidió que NexoADE ejecute un comando que el equipo escribió en el chat. Solo se puede desde el computador.
 #[tauri::command(async)]
 fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<(), String> {
     let c = app.buscar(&id)?;
+    if !c.es_general() {
+        c.propuso(&orden)?;
+        let m = c.foto();
+        let (marca, fin) = lanzar_en(&h, &app, &id, &orden, &m.worktree.unwrap_or(m.repo))?;
+        c.anotar_comando(&orden, &marca, fin);
+        return Ok(());
+    }
     c.aprobar(&orden)?;
     let r = enviar(h.clone(), h.state(), Some(id), c.foto().repo, "Ejecútalo.".into(), false, vec![]);
     if r.is_err() { c.desaprobar(); }

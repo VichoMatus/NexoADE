@@ -102,6 +102,6 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 
 Los chats, los ajustes y las claves de servicios externos se guardan en `~/.local/share/dev.nexoade.escritorio`. Las claves quedan sin cifrar, en un archivo que solo tu usuario puede leer. Los agentes envían código al servicio del modelo que elijas, salvo que uses uno local. Las imágenes que adjuntas quedan junto a los chats. Los modelos gratuitos de opencode envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.
 
-En el chat general, un comando corre solo si tocas «Ejecutar», con tus permisos y fuera de la caja. Su resultado queda en el chat y se envía al modelo del Director.
+Un comando que el equipo escribe en el chat corre solo si tocas «Que lo ejecute el chat», con tus permisos y fuera de la caja. Su resultado queda en el chat y lo leen los modelos del equipo.
 
 Quien programa con opencode puede usar la terminal, con acceso a internet, pero dentro de una caja: solo escribe en la copia de trabajo, en las cachés de los lenguajes y en los datos de opencode, y no ve el resto de tu carpeta personal. Sí puede leer las claves que guardaste en opencode, porque ese programa las necesita.

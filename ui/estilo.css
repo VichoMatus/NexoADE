@@ -561,3 +561,4 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .pestana.general.activa .logo,.pestana.general:hover .logo{opacity:1}
 .orden-propuesta .bloque{width:100%;margin:4px 0}.orden-propuesta pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .permiso.orden-propuesta>.bloque{display:block}
+.permiso.orden-propuesta .nota{margin:0}.permiso.orden-propuesta pre{margin:0}.msj>.orden-propuesta+*{margin-top:14px}

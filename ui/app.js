@@ -34,7 +34,8 @@ function pestanas(){$('pestanas').replaceChildren(...(GENERAL?[pestanaGeneral()]
   h('button',{className:'cerrar','aria-label':'Cerrar '+nombreDe(p),onclick:()=>cerrar(p)},icono('x')))}))}
 function guardarBorrador(){borradores[clave()]=$('texto').value}
 const medirTexto=()=>{const t=$('texto');t.style.height='auto';t.style.height=t.scrollHeight+'px';sigueChat.bajar()};
-function irA(p,id=abierto[p]){if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';medirTexto();$('fuera').hidden=true;verAdjuntos();hiloFirma='';if(!seVe('chat'))mostrar('chat');todo();
+// Sin un proyecto abierto se queda en el chat general.
+function irA(p,id){p??=GENERAL;if(id===undefined)id=abierto[p];if(!ajustes.configurado)return;avisoError.hidden=true;$('pantalla').hidden=true;$('cuerpo').hidden=false;guardarBorrador();proyecto=p;abierto[p]=id;confirmar=null;pref('proyecto',p);pref('proyectos',proyectos);$('texto').value=borradores[clave()]||'';$('fuera').hidden=true;verAdjuntos();hiloFirma='';if(!seVe('chat'))mostrar('chat');todo();medirTexto();
   if(p&&!esGeneral(p)){leerRepo();leerSkills()}if(p&&!esGeneral(p)&&!ajustes.proyectos[p])return formatoProyecto(p);$('texto').focus()}
 function cerrar(p){if(esGeneral(p))return;if(suyos(p).some(m=>m.estado==='viva'))return error(`Hay agentes trabajando en ${nombreDe(p)}. Detenlos antes de cerrar la pestaña.`);
   const i=proyectos.indexOf(p);proyectos=proyectos.filter(x=>x!==p);irA(p===proyecto?proyectos[Math.min(i,proyectos.length-1)]??null:proyecto)}
@@ -52,7 +53,7 @@ const sigueChat=seguirChat($('hilo'));
 function hilo(mismo){const m=chat();document.querySelector('main').classList.toggle('vacio',!m);if(!m)$('al-final').hidden=true;$('saludo').hidden=!!m;
   if(!m){$('saludo').replaceChildren(...(esGeneral(proyecto)?[saludoAhora()+'. ¿En qué te ayudo?']:proyecto?['¿Qué construimos en ',h('strong',{},nombreDe(proyecto)),'?']:['Abre un proyecto para empezar']));return}
   const v=vivas(m),ult=n=>m.acciones.findLast(a=>a.rol===n.rol&&a.t>=n.inicio)?.texto.split('\n')[0].replaceAll('`','')||n.texto;
-  const f=[m.id,m.mensajes.length,m.estado,m.hay_cambios,ajustes.proyectos[m.repo]?.verificar,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n))].join();if(f===hiloFirma)return;const otro=!mismo&&!hiloFirma.startsWith(m.id+',');hiloFirma=f;
+  const f=[m.id,m.mensajes.length,m.estado,m.hay_cambios,ajustes.proyectos[m.repo]?.verificar,m.mensajes.findLast(s=>s.rol==='yo')?.skills?.length,v.map(n=>n.rol+ult(n)),probando.get(m.id),aMano.size].join();if(f===hiloFirma)return;const otro=!mismo&&!hiloFirma.startsWith(m.id+',');hiloFirma=f;
   sigueChat.poner(m,[...m.mensajes.map((s,i)=>mensaje(m,s,i)),
     ...(v.length?[h('div',{className:'trabajando','aria-live':'polite'},...v.map(n=>{const r=rolDe(m,n.rol);return h('button',{c:r.color,onclick:()=>{plegado[m.id+r.id]=false;mostrar('agentes')}},h('span',{className:'punto late'}),h('span',{},`${r.nombre}: ${ult(n)}`))}))]:[]),ofrecerComprobar(m)],otro)}
 
