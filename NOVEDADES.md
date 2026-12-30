@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.19.2
+
+- **Siempre ves qué está abierto:** si abriste tu app o un servidor desde un chat, encima del mensaje aparece su dirección o su comando, con un botón «Cerrar». Antes se perdía al seguir conversando.
+- **«Probar» siempre a mano:** en un proyecto está debajo del mensaje, junto a «Terminal». Si no hay cambios del equipo, abre la app desde tu carpeta.
+- **El Director sabe qué botones ves** y qué tienes abierto, para no mandarte a buscar algo que no está.
+
 ## 0.19.1
 
 - **El equipo dice quién trabaja en cada proyecto:** si un rol está en el equipo pero no participa en lo que tienes abierto, la lista lo marca, explica por qué y te lleva con un botón a configurarlo. Por ejemplo, el Probador necesita saber cómo se abre tu app web.

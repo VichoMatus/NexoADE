@@ -342,21 +342,32 @@ fn descartar(app: State<App>, id: String) -> Result<(), String> { app.sin_probar
 fn comando_sugerido(proyecto: String) -> Option<String> { prueba::sugerir(Path::new(&proyecto)) }
 /// Abre la app desde la copia del equipo. Lo que pase con ella queda en el chat.
 #[tauri::command(async)]
-fn probar(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<(), String> {
+fn probar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, orden: String) -> Result<(), String> {
+    // Sin cambios del equipo se abre la carpeta de la persona. Sin un chat, queda a nombre del proyecto.
+    let Some(id) = id else {
+        if !Path::new(&proyecto).is_dir() || Path::new(&proyecto) == general::carpeta(&app.datos) { return Err("Abre primero un proyecto.".into()); }
+        let (_, f) = lanzar_en(&h, &app, &proyecto, &proyecto, &orden, &proyecto)?;
+        return if f.detenida || f.codigo == Some(0) { Ok(()) } else { Err(format!("La app se cerró con un error. {}", f.salida.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect::<String>())) };
+    };
     let c = app.buscar(&id)?;
     let m = c.foto();
+    if c.es_general() { return Err("Abre primero un proyecto.".into()); }
     if m.estado == nucleo::Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
-    let dir = m.worktree.ok_or("Este chat no tiene cambios para probar.")?;
-    let (marca, fin) = lanzar_en(&h, &app, &id, &orden, &dir)?;
+    let dir = m.worktree.unwrap_or_else(|| m.repo.clone());
+    let (marca, fin) = lanzar_en(&h, &app, &id, &m.repo, &orden, &dir)?;
     c.anotar_prueba(&orden, &marca, fin);
     Ok(())
 }
 /// Corre algo de la persona en el proyecto y espera a que se cierre.
-fn lanzar_en(h: &AppHandle, app: &App, id: &str, orden: &str, dir: &str) -> Result<(String, lanzar::Fin), String> {
+fn lanzar_en(h: &AppHandle, app: &App, id: &str, proyecto: &str, orden: &str, dir: &str) -> Result<(String, lanzar::Fin), String> {
     if app.probando.tiene(id) { return Err("Ya hay algo abierto desde este chat. Ciérralo antes.".into()); }
-    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden }));
-    let marca = format!("{id}-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
-    let r = app.probando.abrir(id, &marca, orden, Path::new(dir), &app.datos.join(format!("prueba-{marca}.log")), &|u| { let _ = archivos::abrir_enlace(u); });
+    let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden, "proyecto": proyecto }));
+    // Sin un chat, `id` es la ruta del proyecto y no sirve como nombre de archivo.
+    let marca = format!("{}-{}", Path::new(id).file_name().unwrap_or_default().to_string_lossy(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis());
+    let r = app.probando.abrir(id, &marca, orden, Path::new(dir), &app.datos.join(format!("prueba-{marca}.log")), &|u| {
+        let _ = h.emit("probando", serde_json::json!({ "id": id, "si": true, "orden": orden, "proyecto": proyecto, "url": u }));
+        let _ = archivos::abrir_enlace(u);
+    });
     let _ = h.emit("probando", serde_json::json!({ "id": id, "si": false }));
     Ok((marca, r?))
 }
@@ -365,7 +376,8 @@ fn cerrar_prueba(app: State<App>, id: String) { app.probando.cerrar(&id); }
 #[tauri::command(async)]
 fn cerrar_restos(marca: String) { lanzar::cerrar_restos(&marca); }
 #[tauri::command(async)]
-fn prueba_sugerida(app: State<App>, id: String) -> Result<Option<String>, String> {
+fn prueba_sugerida(app: State<App>, id: Option<String>, proyecto: String) -> Result<Option<String>, String> {
+    let Some(id) = id else { return Ok(lanzar::sugerir(Path::new(&proyecto))) };
     let m = app.buscar(&id)?.foto();
     // La app puede existir solo en la copia del equipo.
     let dir = PathBuf::from(m.worktree.unwrap_or(m.repo));
@@ -381,7 +393,7 @@ fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String, perm
     if !c.es_general() {
         c.propuso(&orden)?;
         let m = c.foto();
-        let (marca, fin) = lanzar_en(&h, &app, &id, &orden, &m.worktree.unwrap_or(m.repo))?;
+        let (marca, fin) = lanzar_en(&h, &app, &id, &m.repo, &orden, m.worktree.as_deref().unwrap_or(&m.repo))?;
         c.anotar_comando(&orden, &marca, fin);
         return Ok(());
     }
