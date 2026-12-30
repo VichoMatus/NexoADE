@@ -161,6 +161,10 @@ dialog::backdrop{background:#000a}
 .dos nav button{display:flex;align-items:center;gap:9px;text-align:left}
 .dos nav [aria-current=true]{background:var(--activo)}
 .dos .fuera{color:var(--tenue)}
+.dos nav small{display:block;color:var(--c-ambar);font-size:12px;line-height:1.3}
+.ausente{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:11px 13px;border-radius:10px;background:color-mix(in srgb,var(--c-ambar) 12%,var(--alza))}
+.ausente p{flex:1 1 240px}
+.ausente .borde{box-shadow:inset 0 0 0 1px #ffffff40}
 .dos>div{padding:18px 20px;overflow:auto;display:flex;flex-direction:column;gap:13px}
 .campo{display:grid;gap:5px}
 .campo input,.campo select,.campo textarea{width:100%;background:#000;border:1px solid var(--linea);border-radius:8px;padding:7px 10px}

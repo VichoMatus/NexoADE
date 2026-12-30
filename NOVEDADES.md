@@ -2,6 +2,10 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.19.1
+
+- **El equipo dice quién trabaja en cada proyecto:** si un rol está en el equipo pero no participa en lo que tienes abierto, la lista lo marca, explica por qué y te lleva con un botón a configurarlo. Por ejemplo, el Probador necesita saber cómo se abre tu app web.
+
 ## 0.19.0
 
 - **Habla en vez de escribir:** toca el micrófono junto al mensaje, o usa Ctrl+M, y di lo que necesitas. El texto aparece en el cuadro para que lo revises antes de enviarlo.

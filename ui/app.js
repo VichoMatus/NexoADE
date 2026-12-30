@@ -96,7 +96,14 @@ function relevos(elegidos){ajustes.relevos??=[];const lista=h('div',{}),mismo=(a
   return h('fieldset',{className:'seccion'},h('legend',{},'Si un modelo se queda sin tokens'),h('label',{className:'opcion'},h('input',{type:'checkbox',checked:!ajustes.sin_relevo,onchange:e=>{ajustes.sin_relevo=!e.target.checked;lista.hidden=!e.target.checked}}),h('span',{},h('strong',{},'Seguir con otro automáticamente'),h('span',{className:'tenue'},'El primero de la lista con tokens retoma el trabajo en la misma copia. Puedes poner varios del mismo programa: se salta los que comparten el cupo agotado. El agotado se vuelve a probar a los 30 minutos.'))),lista)}
 const guardarAjustes=()=>invoke('guardar_ajustes',{ajustes});
 const conectados=()=>catalogo?.filter(p=>ajustes.proveedores.includes(p.id))||[];
-const enEquipo=()=>roles.filter(r=>r.activo&&(!esGeneral(proyecto)||['director','consultor'].includes(r.tipo))&&(r.tipo!=='tutor'||ajustes.proyectos[proyecto]?.aprender)&&(r.tipo!=='probador'||ajustes.proyectos[proyecto]?.abrir?.trim()&&ajustes.proyectos[proyecto]?.direccion?.trim())&&(r.tipo!=='consultor'||sabeBuscar(r.motor)&&ajustes.proveedores.includes(r.motor)));
+// Por qué un rol activo no trabaja en lo que está abierto, y dónde se arregla. Nada si participa.
+function ausente(r){const p=ajustes.proyectos[proyecto],ir=(i,campo)=>()=>{$('dialogo').close();apartado.proyecto=i;formatoProyecto(proyecto);$(campo).focus()};
+  if(esGeneral(proyecto))return['director','consultor'].includes(r.tipo)?sinBuscar(r):{texto:'No participa en el chat general, donde no hay código que programar ni revisar. En tus proyectos sí trabaja.'};
+  if(r.tipo==='tutor'&&!p?.aprender)return{texto:'Aún no participa en este proyecto: solo explica cuando eliges aprender mientras avanza.',boton:'Cambiar la forma de trabajo',ir:ir(0,'p-notas')};
+  if(r.tipo==='probador'&&!(p?.abrir?.trim()&&p?.direccion?.trim()))return{texto:'Aún no participa en este proyecto. Si es una app web, dile con qué comando se abre y en qué dirección.',boton:'Configurar las fotos',ir:ir(1,p?.abrir?.trim()?'p-direccion':'p-abrir')};
+  return sinBuscar(r)}
+const sinBuscar=r=>r.tipo!=='consultor'?null:!sabeBuscar(r.motor)?{texto:'No participa, porque ese modelo no puede buscar en internet desde NexoADE. Elige uno de Claude o Codex.'}:!ajustes.proveedores.includes(r.motor)?{texto:'No participa, porque ese modelo no está conectado. Elige otro o conéctalo en Ajustes.'}:null;
+const enEquipo=()=>roles.filter(r=>r.activo&&!ausente(r));
 // Cada pantalla dice cómo se cierra; sin eso, como en la configuración inicial, no se puede saltar. `sucia` avisa si hay cambios sin guardar.
 let cierre=null;
 function cerrarPantalla(){if(!cierre)return;const {salir:f,sucia}=cierre;if(!sucia?.())return f();
@@ -348,10 +355,10 @@ function menuModelos(){const on=enEquipo();abrirMenu($('equipo'),'',[h('div',{cl
 /* Equipo */
 let relojRoles;
 const guardarRoles=()=>{componer();clearTimeout(relojRoles);relojRoles=setTimeout(intentar(()=>invoke('guardar_roles',{roles})),300)};
-function equipo(){const r=roles.find(r=>r.id===rolSel)||roles[0],[mo,es]=selectores(r,equipo);
-  $('dialogo').replaceChildren(h('div',{className:'dos'},h('nav',{},h('h2',{},'Equipo'),...roles.map(x=>h('button',{className:x.activo?'':'fuera',c:x.color,'aria-current':x===r,onclick:()=>{rolSel=x.id;equipo()}},h('span',{className:'punto'}),x.nombre)),
+function equipo(){const r=roles.find(r=>r.id===rolSel)||roles[0],[mo,es]=selectores(r,equipo),falta=r.activo&&ausente(r);
+  $('dialogo').replaceChildren(h('div',{className:'dos'},h('nav',{},h('h2',{},'Equipo'),...roles.map(x=>h('button',{className:x.activo?'':'fuera',c:x.color,'aria-current':x===r,onclick:()=>{rolSel=x.id;equipo()}},h('span',{className:'punto'}),h('span',{},x.nombre,x.activo&&ausente(x)?h('small',{},'No participa aquí'):null))),
     h('button',{className:'tenue',onclick:()=>{rolSel='r'+Date.now();roles.push({id:rolSel,nombre:'Rol nuevo',color:COLORES[roles.length%6],...(({motor,modelo,esfuerzo})=>({motor,modelo,esfuerzo}))(roles.find(r=>r.tipo==='director')),tipo:'control',activo:true,instrucciones:'Describe qué debe comprobar este rol.'});guardarRoles();equipo();$('r-n').select()}},icono('mas'),'Agregar rol')),
-    h('div',{},h('p',{className:'tenue'},TAREA[r.tipo]),campo('r-n','Nombre',h('input',{value:r.nombre,maxLength:30,onchange:e=>{r.nombre=e.target.value.trim()||'Sin nombre';guardarRoles();equipo()}})),h('div',{className:'par'},campo('r-m','Modelo',mo),campo('r-e','Esfuerzo',es)),...faltantes(),campo('r-i','Instrucciones',h('textarea',{value:r.instrucciones,oninput:e=>{r.instrucciones=e.target.value;guardarRoles()}})),
+    h('div',{},h('p',{className:'tenue'},TAREA[r.tipo]),falta?h('div',{className:'ausente',role:'status'},h('p',{},falta.texto),falta.boton&&proyecto?h('button',{type:'button',className:'borde',onclick:falta.ir},falta.boton):null):null,campo('r-n','Nombre',h('input',{value:r.nombre,maxLength:30,onchange:e=>{r.nombre=e.target.value.trim()||'Sin nombre';guardarRoles();equipo()}})),h('div',{className:'par'},campo('r-m','Modelo',mo),campo('r-e','Esfuerzo',es)),...faltantes(),campo('r-i','Instrucciones',h('textarea',{value:r.instrucciones,oninput:e=>{r.instrucciones=e.target.value;guardarRoles()}})),
       h('div',{className:'acciones'},['control','junior','tutor','consultor','probador'].includes(r.tipo)?h('button',{className:'borde',onclick:()=>{r.activo=!r.activo;guardarRoles();equipo()}},r.activo?'Sacar del equipo':'Incluir en el equipo'):null,h('span',{className:'hueco'}),h('button',{className:'blanco',onclick:()=>$('dialogo').close()},'Listo')))))}
 $('equipo').onclick=menuModelos;
 $('dialogo').onclose=()=>panel();
