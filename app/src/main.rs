@@ -8,12 +8,14 @@ mod github;
 mod lanzar;
 mod motor;
 mod nucleo;
+mod consola;
 mod general;
 mod otros;
 mod prueba;
 mod skills;
 mod uso;
 mod version;
+mod voz;
 
 use nucleo::{Aviso, Corrida, Mision, Rol};
 use std::collections::BTreeMap;
@@ -236,18 +238,55 @@ fn fuera(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, te
     archivos::fuera(&texto, &casa, &app.datos, &visibles)
 }
 
-/// Guarda una imagen pegada o arrastrada, a la espera de que se envíe el mensaje.
+/// Guarda un archivo pegado, arrastrado o elegido, a la espera de que se envíe el mensaje.
 #[tauri::command(async)]
 fn adjuntar(app: State<App>, pedido: tauri::ipc::Request) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(b) = pedido.body() else { return Err("No se pudo leer la imagen.".into()) };
-    if b.len() > 10_000_000 { return Err("La imagen pesa más de 10 MB.".into()); }
-    let ext = archivos::tipo_imagen(b).ok_or("Solo se pueden adjuntar imágenes PNG, JPG, GIF o WebP.")?;
+    let tauri::ipc::InvokeBody::Raw(b) = pedido.body() else { return Err("No se pudo leer el archivo.".into()) };
+    if b.len() > 25_000_000 { return Err("El archivo pesa más de 25 MB.".into()); }
+    let original = pedido.headers().get("nombre").and_then(|n| n.to_str().ok()).map(archivos::nombre_seguro).unwrap_or_default();
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nombre = format!("{}-{}.{ext}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let marca = format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let nombre = match archivos::tipo_imagen(b) {
+        Some(ext) => format!("{marca}.{ext}"),
+        None if original.is_empty() || nucleo::es_imagen(&original) => return Err("Ese archivo dice ser una imagen, pero no se puede leer como PNG, JPG, GIF o WebP.".into()),
+        None => format!("{marca}-{original}"),
+    };
     let d = app.datos.join("adjuntos");
-    std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join(&nombre), b)).map_err(|e| format!("No se pudo guardar la imagen: {e}"))?;
+    std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join(&nombre), b)).map_err(|e| format!("No se pudo guardar el archivo: {e}"))?;
+    // No todos los modelos leen un PDF. Si el sistema no trae cómo, va igual sin su texto.
+    if b.starts_with(b"%PDF-") { let f = d.join(&nombre); let _ = std::process::Command::new("timeout").args(["20", "pdftotext", "-layout", "-l", "400"]).arg(&f).arg(nucleo::texto_de(&f)).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status(); }
     Ok(nombre)
 }
+/// El texto de un documento de Word, Excel o PowerPoint, que la interfaz sabe leer y los agentes no.
+#[tauri::command(async)]
+fn adjuntar_texto(app: State<App>, nombre: String, texto: String) -> Result<(), String> {
+    let f = app.datos.join("adjuntos").join(simple(&nombre)?);
+    if !f.is_file() { return Err("Ese archivo ya no existe.".into()); }
+    std::fs::write(nucleo::texto_de(&f), texto).map_err(|e| e.to_string())
+}
+/// La persona quitó un archivo antes de enviarlo.
+#[tauri::command(async)]
+fn quitar_adjunto(app: State<App>, nombre: String) -> Result<(), String> { let f = app.datos.join("adjuntos").join(simple(&nombre)?); let _ = std::fs::remove_file(nucleo::texto_de(&f)); let _ = std::fs::remove_file(f); Ok(()) }
+
+#[tauri::command(async)]
+fn consola_abrir(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, columnas: u16, filas: u16, canal: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> Result<u32, String> {
+    let dir = if Path::new(&proyecto) == general::carpeta(&app.datos) { h.path().home_dir().map_err(|e| e.to_string())? } else { raiz(&app, id, proyecto) };
+    let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/sh".into());
+    consola::abrir(&shell, &dir, columnas, filas, move |a| { let _ = canal.send(match a { consola::Aviso::Texto(b) => tauri::ipc::InvokeResponseBody::Raw(b), consola::Aviso::Fin => tauri::ipc::InvokeResponseBody::Json(r#"{"fin":true}"#.into()) }); })
+}
+#[tauri::command(async)]
+fn consola_escribir(n: u32, texto: String) -> Result<(), String> { consola::escribir(n, &texto) }
+#[tauri::command]
+fn consola_dibujado(n: u32, bytes: usize) { consola::dibujado(n, bytes) }
+#[tauri::command]
+fn consola_medir(n: u32, columnas: u16, filas: u16) { consola::medir(n, columnas, filas) }
+#[tauri::command]
+fn consola_ocupada(n: u32) -> bool { consola::ocupada(n) }
+#[tauri::command]
+fn consola_cerrar(n: u32) { consola::cerrar(n) }
+/// Cambia al tiro los chats generales, también el que esté trabajando.
+#[tauri::command]
+fn permiso_general(app: State<App>, todo: bool) { app.misiones.lock().unwrap().values().filter(|c| c.es_general()).for_each(|c| c.permitir_todo(todo)); }
 fn simple(nombre: &str) -> Result<&str, String> { if nombre.is_empty() || nombre.starts_with('.') || nombre.contains(['/', '\0']) { Err("Ese nombre no es válido.".into()) } else { Ok(nombre) } }
 #[tauri::command(async)]
 fn imagen(app: State<App>, id: String, nombre: String) -> Result<tauri::ipc::Response, String> {
@@ -260,7 +299,7 @@ fn uso() -> Vec<uso::Fila> { uso::filas() }
 fn cuota(motor: String) -> Result<uso::Cuota, String> { uso::cuota(&motor) }
 
 #[tauri::command(async)]
-fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool, imagenes: Vec<String>) -> Result<String, String> {
+fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String, entrevista: bool, imagenes: Vec<String>, permiso: Option<bool>) -> Result<String, String> {
     let mut roles = app.roles.lock().unwrap().clone();
     let ajustes = app.ajustes.lock().unwrap().clone();
     let mut config = ajustes.proyectos.get(&proyecto).cloned().unwrap_or_default();
@@ -268,7 +307,7 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     let casa = h.path().home_dir().map_err(|e| e.to_string())?;
     // Se comprueban de nuevo: el archivo de ajustes pudo cambiar por fuera. Las que ya no están se ignoran.
     config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| d.display().to_string())).collect::<Result<_, _>>()?;
-    if imagenes.len() > nucleo::MAX_IMAGENES { return Err(format!("Puedes adjuntar hasta {} imágenes por mensaje.", nucleo::MAX_IMAGENES)); }
+    if imagenes.len() > nucleo::MAX_ADJUNTOS { return Err(format!("Puedes adjuntar hasta {} archivos por mensaje.", nucleo::MAX_ADJUNTOS)); }
     for i in &imagenes { simple(i)?; }
     if !en_general { config.halladas = halladas(&h, &proyecto, &config.skills); }
     // El Consultor ayuda, pero no hace falta: sin un modelo que busque, el equipo trabaja sin él.
@@ -282,10 +321,11 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
         let (espera, d) = (app.datos.join("adjuntos"), nucleo::adjuntos(&app.datos, &c.foto().id));
         if !imagenes.is_empty() {
             std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-            for i in &imagenes { std::fs::copy(espera.join(i), d.join(i)).map_err(|_| "Una imagen adjunta ya no existe. Quítala y vuelve a agregarla.")?; }
+            for i in &imagenes { std::fs::copy(espera.join(i), d.join(i)).map_err(|_| "Un archivo adjunto ya no existe. Quítalo y vuelve a agregarlo.")?; let t = nucleo::texto_de(&espera.join(i)); if t.is_file() { let _ = std::fs::copy(t, nucleo::texto_de(&d.join(i))); } }
         }
+        if let Some(p) = permiso { c.permitir_todo(p); }
         c.enviar(&texto, &roles, &config, entrevista, &relevos, imagenes.clone())?;
-        for i in &imagenes { let _ = std::fs::remove_file(espera.join(i)); }
+        for i in &imagenes { let _ = std::fs::remove_file(nucleo::texto_de(&espera.join(i))); let _ = std::fs::remove_file(espera.join(i)); }
     }
     let id = c.foto().id;
     app.misiones.lock().unwrap().insert(id.clone(), c);
@@ -336,7 +376,7 @@ fn prueba_sugerida(app: State<App>, id: String) -> Result<Option<String>, String
 fn equipo_local(app: State<App>) -> Result<String, String> { let d = general::carpeta(&app.datos); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?; Ok(d.display().to_string()) }
 /// La persona pidió que NexoADE ejecute un comando que el equipo escribió en el chat. Solo se puede desde el computador.
 #[tauri::command(async)]
-fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String) -> Result<(), String> {
+fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String, permiso: Option<bool>) -> Result<(), String> {
     let c = app.buscar(&id)?;
     if !c.es_general() {
         c.propuso(&orden)?;
@@ -346,13 +386,29 @@ fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String) -> R
         return Ok(());
     }
     c.aprobar(&orden)?;
-    let r = enviar(h.clone(), h.state(), Some(id), c.foto().repo, "Ejecútalo.".into(), false, vec![]);
+    let r = enviar(h.clone(), h.state(), Some(id), c.foto().repo, "Ejecútalo.".into(), false, vec![], permiso);
     if r.is_err() { c.desaprobar(); }
     r.map(|_| ())
 }
 /// Crea el repositorio Git del proyecto de ese chat, con un primer commit.
 #[tauri::command(async)]
 fn preparar_git(app: State<App>, id: String) -> Result<(), String> { nucleo::preparar_git(Path::new(&app.buscar(&id)?.foto().repo)) }
+#[tauri::command(async)]
+fn voz_estado(app: State<App>) -> voz::Estado { voz::estado(&app.datos) }
+#[tauri::command(async)]
+fn voz_instalar(app: State<App>) -> Result<(), String> { voz::instalar(&app.datos) }
+#[tauri::command(async)]
+fn voz_detener() { voz::detener_descarga(); }
+#[tauri::command(async)]
+fn voz_quitar(app: State<App>) -> Result<(), String> { voz::quitar(&app.datos) }
+#[tauri::command(async)]
+fn voz_grabar(app: State<App>) -> Result<(), String> { voz::grabar(&app.datos) }
+#[tauri::command(async)]
+fn voz_nivel() -> Result<voz::Nivel, String> { voz::nivel() }
+#[tauri::command(async)]
+fn voz_cancelar() { voz::cancelar(); }
+#[tauri::command(async)]
+fn voz_terminar(app: State<App>, idioma: String, proyecto: String) -> Result<String, String> { voz::terminar(&app.datos, &idioma, &proyecto) }
 #[tauri::command(async)]
 fn sonar(app: State<App>, atencion: bool) -> Result<(), String> { avisos::sonar(&app.datos, atencion) }
 /// Al tocar la notificación, la ventana vuelve al frente con ese chat.
@@ -440,7 +496,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
             let id = texto("id");
             let proyecto = match &id { Some(i) => app.buscar(i)?.foto().repo, None => texto("proyecto").filter(|p| conocidos(&app).contains(p)).ok_or("Ese proyecto no está abierto en tu computador.")? };
             let texto = texto("texto").filter(|t| !t.trim().is_empty()).ok_or("Escribe un mensaje.")?;
-            enviar(h.clone(), h.state(), id, proyecto, texto, v["entrevista"] == true, vec![]).map(|i| celular::Salida::Json(json!(i)))
+            enviar(h.clone(), h.state(), id, proyecto, texto, v["entrevista"] == true, vec![], Some(false)).map(|i| celular::Salida::Json(json!(i)))
         }
         "pendientes" => pendientes(h.state(), id()?).map(|v| celular::Salida::Json(json!(v))),
         "guardar_mios" => guardar_mios(h.state(), id()?, texto("titulo").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
@@ -518,12 +574,15 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![equipo_local, ejecutar_orden, preparar_git, probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![consola_abrir, consola_escribir, consola_dibujado, consola_medir, consola_ocupada, consola_cerrar, permiso_general, adjuntar_texto, quitar_adjunto, voz_estado, voz_instalar, voz_detener, voz_quitar, voz_grabar, voz_nivel, voz_cancelar, voz_terminar, equipo_local, ejecutar_orden, preparar_git, probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {
             // Sin esto, los agentes seguirían gastando con la app cerrada.
             github::cancelar();
+            voz::cancelar();
+            consola::cerrar_todas();
+            voz::detener_descarga();
             app.state::<App>().probando.cerrar_todas();
             app.state::<App>().misiones.lock().unwrap().values().for_each(|c| c.detener());
         });

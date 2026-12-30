@@ -33,8 +33,9 @@
       <form id="componer">
         <div id="adjuntos" hidden></div>
         <textarea rows="2" id="texto" aria-label="Mensaje" placeholder="Pregunta algo o pide un cambio"></textarea>
-        <div><button type="button" class="icono" id="adjuntar" title="Adjuntar imágenes. También puedes pegarlas o arrastrarlas" aria-label="Adjuntar imágenes"></button><input type="file" id="elegir-imagen" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden><button type="button" id="equipo" title="Elegir modelos y esfuerzo" aria-haspopup="true"></button><span class="hueco"></span>
+        <div><button type="button" class="icono" id="adjuntar" title="Adjuntar archivos o imágenes. También puedes pegarlos o arrastrarlos" aria-label="Adjuntar archivos"></button><input type="file" id="elegir-archivo" multiple hidden><button type="button" class="icono" id="dictar" title="Dictar con tu voz (Ctrl+M)" aria-label="Dictar con tu voz"></button><button type="button" id="permiso" aria-haspopup="true" hidden></button><button type="button" id="equipo" title="Elegir modelos y esfuerzo" aria-haspopup="true"></button><span class="hueco"></span>
           <button id="enviar"></button></div>
+        <div id="dictado" hidden></div>
       </form>
       <p id="contexto"></p>
     </div>
@@ -43,6 +44,7 @@
   <section id="p-archivos" aria-label="Archivos"></section>
   <section id="p-cambios" aria-label="Cambios"></section>
   <section id="p-prs" aria-label="PRs de GitHub"></section>
+  <section id="p-terminal" aria-label="Terminal"></section>
 </div>
 <div id="menu" popover></div>
 <dialog id="dialogo" aria-label="Equipo"></dialog>
@@ -62,5 +64,7 @@
 <script src="probar.js"></script>
 <script src="conexion.js"></script>
 <script src="app.js"></script>
+<script src="terminal.js"></script>
+<script src="voz.js"></script>
 </body>
 </html>

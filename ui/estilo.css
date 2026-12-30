@@ -106,7 +106,7 @@ code{font:12.5px var(--codigo);background:var(--activo);border-radius:4px;paddin
 #error{background:color-mix(in srgb,var(--c-coral) 18%,#000);border-radius:10px;padding:9px 14px;margin-bottom:10px}
 
 /* Mosaicos */
-#p-agentes,#p-archivos,#p-cambios,#p-prs{display:flex;flex-direction:column}
+#p-agentes,#p-archivos,#p-cambios,#p-prs,#p-terminal{display:flex;flex-direction:column}
 .cabeza{position:absolute;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
 .asa{position:absolute;z-index:2;touch-action:none;--d:90deg;background:linear-gradient(var(--d),transparent 4px,var(--linea) 4px 5px,transparent 5px)}
 .asa.fila{cursor:col-resize}
@@ -562,3 +562,50 @@ table.uso{width:100%;border-collapse:collapse;margin:12px 0;font-variant-numeric
 .orden-propuesta .bloque{width:100%;margin:4px 0}.orden-propuesta pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .permiso.orden-propuesta>.bloque{display:block}
 .permiso.orden-propuesta .nota{margin:0}.permiso.orden-propuesta pre{margin:0}.msj>.orden-propuesta+*{margin-top:14px}
+
+/* Dictado: ocupa el lugar de los botones mientras escucha */
+#componer #dictar{padding:5px}
+#componer.dictando>div:not(#dictado,#adjuntos){display:none}
+#componer>#dictado[hidden]{display:none}
+#dictado{min-height:34px}
+.onda{display:flex;align-items:center;gap:2px;height:22px;overflow:hidden;min-width:0}
+.onda i{flex:none;width:2px;height:2px;border-radius:1px;background:var(--medio)}
+progress{width:100%;height:6px;accent-color:var(--c-azul)}progress[hidden]{display:none}
+.campo.idioma{margin:12px 0 14px;max-width:280px}
+
+/* Terminal */
+#p-terminal{min-height:0}
+#consolas-lista{display:flex;align-items:center;gap:4px;padding:4px 8px;border-bottom:1px solid var(--linea);flex:none;overflow-x:auto;scrollbar-width:none}
+#consolas-lista .icono{padding:6px}
+.pestana-consola{display:flex;align-items:center;border-radius:8px;color:var(--tenue);flex:none;font-size:13px}
+.pestana-consola.activa{background:var(--activo);color:var(--texto)}
+.pestana-consola button:first-child{padding:3px 4px 3px 10px;white-space:nowrap}
+.pestana-consola .cerrar{padding:4px 7px;color:inherit;opacity:.7;white-space:nowrap}
+.pestana-consola .cerrar:hover,.pestana-consola .cerrar.peligro{opacity:1}
+.pestana-consola .cerrar.peligro{color:var(--c-coral)}
+.pestana-consola .cerrar svg{width:11px;height:11px}
+#consolas{position:relative;flex:1;min-height:0;background:var(--fondo)}
+.consola{position:absolute;inset:0;overflow:hidden}
+/* El margen va adentro: algunos shells cambian el color de fondo */
+.consola .xterm{height:100%;padding:8px 6px 4px 12px}
+.consola .xterm-viewport{scrollbar-width:thin}
+#sin-consola{position:absolute;inset:0;display:grid;place-items:center}
+
+/* Permiso del chat general */
+#permiso{display:flex;align-items:center;gap:6px;color:var(--medio)}
+#permiso svg{width:15px;height:15px}
+#permiso.todo,.opcion-permiso.todo>svg:first-child{color:var(--c-ambar)}
+#menu.permisos{width:min(380px,calc(100vw - 24px))}
+.opcion-permiso{display:flex;gap:11px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px}
+.opcion-permiso>svg{flex:none;margin-top:3px}
+.opcion-permiso>span{flex:1}
+.opcion-permiso strong{display:block;font-weight:500}
+.opcion-permiso small{display:block;color:var(--tenue);font-size:13px;line-height:1.45}
+
+/* Archivos adjuntos */
+.archivo-adjunto{display:inline-flex;align-items:center;gap:9px;max-width:280px;padding:8px 12px;border:1px solid var(--linea);border-radius:10px;background:var(--alza);font-size:13px;line-height:1.35}
+.archivo-adjunto>svg{flex:none}
+.archivo-adjunto>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.archivo-adjunto small{display:block;color:var(--tenue);font-size:12px}
+#adjuntos .archivo-adjunto{background:var(--activo)}
+#adjuntos .archivo-adjunto .quitar{position:static;background:none;color:var(--medio);margin-right:-5px}

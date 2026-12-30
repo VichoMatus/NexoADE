@@ -2,6 +2,15 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.19.0
+
+- **Habla en vez de escribir:** toca el micrófono junto al mensaje, o usa Ctrl+M, y di lo que necesitas. El texto aparece en el cuadro para que lo revises antes de enviarlo.
+- **Tu voz no sale de tu computador:** se transcribe ahí mismo, sin cuenta ni tokens, y la grabación se borra al terminar. La primera vez NexoADE te pide permiso para descargar unos 195 MB.
+- **Idioma a elección** en Ajustes, en «Voz», donde también puedes quitarlo.
+- **Terminal dentro de NexoADE:** es un panel más, que puedes mover y agrandar. Cada proyecto tiene las suyas, con varias pestañas, y siguen abiertas aunque cambies de chat. Con «Lo ejecuto yo», el comando queda escrito ahí para que lo revises y presiones Enter.
+- **Permisos en el chat general:** junto al mensaje eliges «Preguntar antes», como hasta ahora, o «Ejecutar sin preguntar», para que encadene los comandos hasta terminar. Corre con tus permisos y lo puedes detener cuando quieras. Desde el celular siempre pregunta.
+- **Adjunta cualquier archivo:** Word, Excel, PowerPoint, PDF, CSV, código o texto, hasta 25 MB cada uno. NexoADE les saca el texto para que los lea cualquier modelo.
+
 ## 0.18.0
 
 - **Chat general:** la primera pestaña, con el logo de NexoADE, es un asistente para lo que quieras: resolver dudas, escribir, estudiar, planificar o arreglar algo de tu computador. No necesita un proyecto.

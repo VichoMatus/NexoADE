@@ -120,6 +120,17 @@ pub fn fuera(texto: &str, casa: &Path, datos: &Path, visibles: &[PathBuf]) -> Ve
     v
 }
 
+/// El nombre original de un adjunto, codificado como en una URL, sin nada que lo saque de su carpeta.
+pub fn nombre_seguro(codificado: &str) -> String {
+    let (b, mut v, mut i) = (codificado.as_bytes(), vec![], 0);
+    while i < b.len() { match (b[i], codificado.get(i + 1..i + 3).and_then(|x| u8::from_str_radix(x, 16).ok())) { (b'%', Some(x)) => { v.push(x); i += 3; } (x, _) => { v.push(x); i += 1; } } }
+    let t: String = String::from_utf8_lossy(&v).chars().map(|c| if c.is_alphanumeric() || " ._-()+".contains(c) { c } else { '_' }).collect();
+    // Los sistemas de archivos admiten 255 bytes: se corta por delante para conservar la extensión.
+    let mut t = t.trim_matches([' ', '.']).to_string();
+    while t.len() > 180 { t.remove(0); }
+    t.trim_start_matches([' ', '.']).to_string()
+}
+
 /// Reconoce una imagen por su contenido, no por el nombre.
 pub fn tipo_imagen(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") { Some("png") } else if b.starts_with(b"\xff\xd8\xff") { Some("jpg") } else if b.starts_with(b"GIF8") { Some("gif") } else if b.len() > 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" { Some("webp") } else { None }
@@ -276,6 +287,8 @@ mod pruebas {
         let f = fuera(&texto, &casa, &datos, &[proyecto.clone()]);
         assert_eq!(f.iter().map(|x| (x.ruta.as_str(), x.carpeta.is_some())).collect::<Vec<_>>(), [("~/notas/a/x.md", true), ("~/suelto.md", false)]);
         assert!(fuera(&texto, &casa, &datos, &[proyecto, casa.join("notas")]).len() == 1);
+        assert_eq!(["informe%20a%C3%B1o.docx", "..%2F..%2Fetc%2Fpasswd", ".env", "a%0Ab%E2%80%AE.txt", "%zz"].map(nombre_seguro), ["informe año.docx", "_.._etc_passwd", "env", "a_b_.txt", "_zz"]);
+        assert!(nombre_seguro(&format!("{}.pdf", "ñ".repeat(300))).ends_with("ñ.pdf"));
         assert_eq!((tipo_imagen(b"\xff\xd8\xff\xe0"), tipo_imagen(b"<svg")), (Some("jpg"), None));
         std::fs::remove_dir_all(casa).unwrap();
     }

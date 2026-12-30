@@ -22,7 +22,7 @@ jobs:
       - name: Instalar lo necesario
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git jq pkg-config libwebkit2gtk-4.1-dev librsvg2-dev
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git jq pkg-config libwebkit2gtk-4.1-dev librsvg2-dev
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
@@ -39,6 +39,16 @@ jobs:
             [ -z "$hay" ] || { echo "::error::La versión $v ya existe"; exit 1; }
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+      # Transcribe el dictado. Va aparte de la app para que solo lo descargue quien lo use.
+      - name: Construir el transcriptor
+        run: |
+          git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp /tmp/whisper
+          test "$(git -C /tmp/whisper rev-parse HEAD)" = 96ec4d9823e9d0211944172da35f9f29134af990
+          cmake -S /tmp/whisper -B /tmp/voz -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+          cmake --build /tmp/voz --target whisper-cli -j "$(nproc)"
+          strip /tmp/voz/bin/whisper-cli
+          /tmp/voz/bin/whisper-cli --help > /dev/null 2>&1
+          echo "NEXOADE_VOZ_SUMA=$(sha256sum /tmp/voz/bin/whisper-cli | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Probar y compilar
         working-directory: app
         run: |
@@ -51,6 +61,7 @@ jobs:
           mkdir salida
           cp app/target/release/nexoade salida/nexoade-linux-x86_64
           cp app/icons/icon.png salida/nexoade.png
+          cp /tmp/voz/bin/whisper-cli salida/nexoade-voz-linux-x86_64
           ./empaquetar.sh "${{ steps.version.outputs.version }}" salida
       - uses: actions/upload-artifact@v4
         with:

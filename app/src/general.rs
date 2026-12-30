@@ -1,5 +1,5 @@
 //! El chat general: un asistente para cualquier cosa, sin un proyecto abierto. También puede ayudar con el computador.
-//! Ningún agente ejecuta nada aquí: propone un comando y NexoADE lo corre solo si la persona lo aprueba, igual que si lo escribiera en su terminal.
+//! Ningún agente ejecuta nada aquí: propone un comando y NexoADE lo corre si la persona lo aprueba, o sin preguntar si ella le dio permiso para todo.
 use crate::lanzar::final_de;
 use crate::motor::Control;
 use crate::prueba::{rutas, ultimo};

@@ -35,10 +35,11 @@ El video usa la interfaz real con datos de ejemplo. Parte en silencio: activa el
 - **Skills:** detecta las que tienes instaladas para Claude Code, Codex o Antigravity y las del proyecto. Antes de cada pedido, el Director escoge las que sirven. En cada proyecto puedes apagarlas o dejarlas siempre activas, de a una o todas juntas. Funcionan con cualquier modelo.
 - **Verificación:** si quieres, cada proyecto tiene un comando de pruebas que corre antes de mostrarte el cambio. Si falla, el trabajo vuelve a quien programa.
 - **Fotos de tu app web:** si indicas cómo abrirla, el Probador le saca fotos en tamaño computador y celular después de cada cambio, y lo devuelve si algo se ve mal. Usa un navegador oculto (Chrome, Chromium, Brave o Edge), nunca tu pantalla.
-- **Imágenes en el chat:** pega, arrastra o adjunta capturas para que el equipo las vea.
+- **Archivos en el chat:** pega, arrastra o adjunta imágenes, PDF, Word, Excel, PowerPoint, texto o código para que el equipo los vea.
+- **Dictado:** habla y el texto aparece en el mensaje. Se transcribe en tu computador, sin cuenta ni tokens.
 - **Carpetas extra:** da acceso de solo lectura a otras carpetas. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.
 - **Uso de los modelos:** cuánto queda de los límites de Claude, Codex y Antigravity, y cuántos tokens usó cada modelo en NexoADE.
-- **Git y terminal:** cambia de rama o abre una terminal en la carpeta del proyecto.
+- **Git y terminal:** cambia de rama y usa la terminal sin salir de la app, con varias pestañas por proyecto.
 
 ## Instalar
 
@@ -75,6 +76,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
 - `ui/probar.js`: abrir la app del proyecto y revisar cómo se cierra.
 - `app/src/general.rs`: el chat general y los comandos que la persona aprueba en él.
+- `ui/voz.js` y `app/src/voz.rs`: dictado con [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (licencia MIT, en `app/licencias`), que se descarga solo si la persona lo pide.
 - `ui/avisos.js`: sonido y notificación al terminar.
 - `ui/escala.js`: tamaño de la app y movimiento de la rueda del mouse.
 - `ui/texto.js`: cómo se dibuja una conversación, compartido con el celular.
@@ -92,7 +94,8 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 - `app/src/abierto.rs`: modelos abiertos y sus herramientas.
 - `app/src/skills.rs`: busca las skills instaladas y prepara su texto para los agentes.
 - `app/src/github.rs`: PRs mediante `gh`.
-- `app/src/archivos.rs`: explorador de archivos, guardado de lo que editas y terminal.
+- `app/src/archivos.rs`: explorador de archivos y guardado de lo que editas.
+- `ui/terminal.js` y `app/src/consola.rs`: terminal integrada. La dibuja [xterm.js](https://xtermjs.org) (licencia MIT, en `app/licencias`), copiado en `ui/xterm`.
 - `app/src/version.rs`: avisos e instalación de versiones nuevas.
 - `logo/`: la imagen original (`Nexo.webp`) y el logo en vector: negro, blanco e ícono. Tras cambiar `icono.svg`: `rsvg-convert -w 256 logo/icono.svg -o app/icons/icon.png`.
 - `video/`: video de presentación y lo necesario para grabarlo de nuevo con `node video/grabar.mjs`. `guion.js` dice qué ocurre en cada segundo y `musica.py` compone la música.
@@ -100,8 +103,10 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 
 ## Datos y privacidad
 
-Los chats, los ajustes y las claves de servicios externos se guardan en `~/.local/share/dev.nexoade.escritorio`. Las claves quedan sin cifrar, en un archivo que solo tu usuario puede leer. Los agentes envían código al servicio del modelo que elijas, salvo que uses uno local. Las imágenes que adjuntas quedan junto a los chats. Los modelos gratuitos de opencode envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.
+Los chats, los ajustes y las claves de servicios externos se guardan en `~/.local/share/dev.nexoade.escritorio`. Las claves quedan sin cifrar, en un archivo que solo tu usuario puede leer. Los agentes envían código al servicio del modelo que elijas, salvo que uses uno local. Los archivos que adjuntas quedan junto a los chats. Los modelos gratuitos de opencode envían tu código a sus proveedores, y algunos lo usan para mejorar el modelo.
 
-Un comando que el equipo escribe en el chat corre solo si tocas «Que lo ejecute el chat», con tus permisos y fuera de la caja. Su resultado queda en el chat y lo leen los modelos del equipo.
+Un comando que el equipo escribe en el chat corre solo si tocas «Que lo ejecute el chat», con tus permisos y fuera de la caja. Su resultado queda en el chat y lo leen los modelos del equipo. En el chat general puedes elegir «Ejecutar sin preguntar»: desde ahí corre todo lo que proponga el Director, hasta 20 comandos seguidos, sin mostrártelos antes. Lo que escribes en la terminal de la app no lo ven los agentes.
+
+El dictado graba solo mientras lo pides, transcribe en tu computador y borra la grabación. La primera vez descarga el transcriptor desde GitHub y el modelo desde Hugging Face.
 
 Quien programa con opencode puede usar la terminal, con acceso a internet, pero dentro de una caja: solo escribe en la copia de trabajo, en las cachés de los lenguajes y en los datos de opencode, y no ve el resto de tu carpeta personal. Sí puede leer las claves que guardaste en opencode, porque ese programa las necesita.
