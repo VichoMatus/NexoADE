@@ -4,6 +4,9 @@ Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra l
 
 ## 0.20.0
 
+- **Cada chat se llama según su tema:** el Director le pone nombre en su primera respuesta, sin gastar otra consulta. Puedes cambiarlo con el lápiz, con doble clic o con F2. La lista ahora separa los chats por día. Los chats antiguos reciben su nombre con el próximo mensaje.
+- **Mira el commit antes de guardarlo:** «Guardar en rama» muestra el título, la descripción, cada archivo con sus cambios y el lugar que ocupará en la rama. Se guarda solo lo que viste: si algo cambió mientras tanto, te lo vuelve a mostrar. «Sin commit», bajo el mensaje, hace lo mismo con los cambios de tu carpeta.
+- **Árbol de commits y ramas:** un panel nuevo dibuja la historia del proyecto, con todas sus ramas, lo que falta guardar y el chat de cada rama. Toca un commit para ver qué cambió o para cambiarte a su rama.
 - **NexoADE para Windows, primera versión:** un `.exe` que se abre sin instalar y se actualiza con el mismo botón. Funciona con Claude, Codex y modelos abiertos, con la terminal, el dictado, «Probar», GitHub y el chat general. Todavía no están Antigravity, opencode, Copilot, la comprobación automática ni las fotos.
 - **Menos programas necesarios en Linux:** ya no hace falta `sha256sum` para actualizar ni para instalar el dictado.
 

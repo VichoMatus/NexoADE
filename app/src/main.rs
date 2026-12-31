@@ -5,6 +5,7 @@ mod avisos;
 mod celular;
 mod fotos;
 mod github;
+mod historia;
 mod lanzar;
 mod motor;
 mod nucleo;
@@ -336,7 +337,18 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
 #[tauri::command]
 fn detener(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.detener(); Ok(()) }
 #[tauri::command(async)]
-fn guardar(app: State<App>, id: String) -> Result<(), String> { app.sin_probar(&id)?; app.buscar(&id)?.guardar() }
+fn guardar(app: State<App>, id: String, titulo: Option<String>, cuerpo: Option<String>, arbol: Option<String>) -> Result<(), String> { app.sin_probar(&id)?; app.buscar(&id)?.guardar(titulo.as_deref(), &cuerpo.unwrap_or_default(), arbol.as_deref()) }
+#[tauri::command(async)]
+fn nombrar(app: State<App>, id: String, nombre: String) -> Result<(), String> { app.buscar(&id)?.nombrar(&nombre) }
+#[tauri::command(async)]
+fn arbol(proyecto: String, todas: bool, cuantos: usize) -> Result<historia::Arbol, String> { historia::arbol(Path::new(&proyecto), todas, cuantos.min(5_000)) }
+#[tauri::command(async)]
+fn ver_commit(proyecto: String, commit: String) -> Result<historia::Detalle, String> { historia::ver(Path::new(&proyecto), &commit) }
+/// Con un chat, lo que hizo el equipo en su copia; sin él, lo que la persona tiene pendiente en su carpeta.
+#[tauri::command(async)]
+fn previa_commit(app: State<App>, id: Option<String>, proyecto: String) -> Result<historia::Previa, String> { match id { Some(i) => app.buscar(&i)?.previa(), None => historia::previa(Path::new(&proyecto), None) } }
+#[tauri::command(async)]
+fn guardar_carpeta(proyecto: String, titulo: String, cuerpo: String, arbol: String) -> Result<(), String> { historia::guardar(Path::new(&proyecto), &titulo, &cuerpo, Some(&arbol)) }
 #[tauri::command(async)]
 fn descartar(app: State<App>, id: String) -> Result<(), String> { app.sin_probar(&id)?; app.buscar(&id)?.descartar() }
 #[tauri::command(async)]
@@ -436,7 +448,7 @@ fn notificar(h: AppHandle, id: String, titulo: String, texto: String) -> Result<
 #[tauri::command(async)]
 fn pendientes(app: State<App>, id: String) -> Result<Vec<(String, String)>, String> { nucleo::pendientes(Path::new(&app.buscar(&id)?.foto().repo)) }
 #[tauri::command(async)]
-fn guardar_mios(app: State<App>, id: String, titulo: String) -> Result<(), String> { app.buscar(&id)?.guardar_mios(&titulo) }
+fn guardar_mios(app: State<App>, id: String, titulo: String, cuerpo: Option<String>, arbol: Option<String>) -> Result<(), String> { app.buscar(&id)?.guardar_mios(&titulo, &cuerpo.unwrap_or_default(), arbol.as_deref()) }
 #[tauri::command(async)]
 fn seguir_sin_mios(app: State<App>, id: String) -> Result<(), String> { app.buscar(&id)?.seguir_sin_mios(); Ok(()) }
 #[tauri::command(async)]
@@ -494,7 +506,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
     match orden {
         "estado" => {
             let fotos: Vec<Mision> = app.misiones.lock().unwrap().values().map(|c| c.foto()).collect();
-            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || x.sin_commit > 0 || x.sin_git || x.orden.is_some()), "actualizada": m.actualizada,
+            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "nombre": m.nombre, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || x.sin_commit > 0 || x.sin_git || x.orden.is_some()), "actualizada": m.actualizada,
                 "vivos": m.notas.iter().filter(|n| n.fin.is_none()).filter_map(|n| m.roles.iter().find(|r| r.id == n.rol)).map(|r| json!({ "nombre": r.nombre, "color": r.color })).collect::<Vec<_>>() })).collect();
             let abierto = texto("abierto").and_then(|i| fotos.into_iter().find(|m| m.id == i)).map(|mut m| {
                 let sobran = m.acciones.len().saturating_sub(80);
@@ -512,7 +524,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
             enviar(h.clone(), h.state(), id, proyecto, texto, v["entrevista"] == true, vec![], Some(false)).map(|i| celular::Salida::Json(json!(i)))
         }
         "pendientes" => pendientes(h.state(), id()?).map(|v| celular::Salida::Json(json!(v))),
-        "guardar_mios" => guardar_mios(h.state(), id()?, texto("titulo").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
+        "guardar_mios" => guardar_mios(h.state(), id()?, texto("titulo").unwrap_or_default(), None, None).map(|_| celular::Salida::Json(json!(true))),
         "preparar_git" => preparar_git(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
         "seguir_sin_mios" => seguir_sin_mios(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
         "permitir_carpeta" => permitir(h, &app, &id()?, &texto("carpeta").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
@@ -587,7 +599,7 @@ fn main() {
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e {
             if w.state::<App>().editados.load(Ordering::SeqCst) > 0 { api.prevent_close(); let _ = w.emit("cerrar", ()); }
         })
-        .invoke_handler(tauri::generate_handler![consola_abrir, consola_escribir, consola_dibujado, consola_medir, consola_ocupada, consola_cerrar, permiso_general, adjuntar_texto, quitar_adjunto, voz_estado, voz_instalar, voz_detener, voz_quitar, voz_grabar, voz_nivel, voz_cancelar, voz_terminar, equipo_local, ejecutar_orden, preparar_git, probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
+        .invoke_handler(tauri::generate_handler![nombrar, arbol, ver_commit, previa_commit, guardar_carpeta, consola_abrir, consola_escribir, consola_dibujado, consola_medir, consola_ocupada, consola_cerrar, permiso_general, adjuntar_texto, quitar_adjunto, voz_estado, voz_instalar, voz_detener, voz_quitar, voz_grabar, voz_nivel, voz_cancelar, voz_terminar, equipo_local, ejecutar_orden, preparar_git, probar, cerrar_prueba, cerrar_restos, prueba_sugerida, sonar, notificar, comando_sugerido, pendientes, guardar_mios, seguir_sin_mios, escalar, permitir_carpeta, celular_estado, celular_encender, celular_apagar, celular_codigo, celular_responder, celular_quitar, listar, roles, guardar_roles, novedades, buscar_version, actualizar, ajustes, guardar_ajustes, elegir_proyecto, elegir_carpeta, crear_proyecto, repo, cambiar_rama, prs, ver_pr, responder_pr, traer_pr, abrir_pr, crear_pr, subir_pr, conectar_github, cancelar_github, abrir_codigo, catalogo, agregar_servidor, quitar_servidor, carpeta, abrir_texto, guardar_texto, editados, salir, huella, leer_bytes, abrir_fuera, abrir_enlace, terminal, skills_de, compartible, fuera, adjuntar, imagen, uso, cuota, enviar, detener, guardar, descartar, cambios, borrar])
         .build(tauri::generate_context!())
         .expect("no se pudo abrir NexoADE")
         .run(|app, e| if let tauri::RunEvent::Exit = e {

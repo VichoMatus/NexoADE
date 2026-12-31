@@ -1,16 +1,16 @@
 /* Mosaicos: cada panel ocupa un lugar que la persona puede mover, agrandar u ocultar.
    Hay una distribución por forma de ventana (ancha, alta o chica) y se elige sola.
    Un nodo es una hoja {v:[paneles],a:activo,c:cerrada} o una división {d:'fila'|'col',h:[nodos],t:[tamaños]}. */
-const PIEZAS={chat:['Chat',310,240],chats:['Historial',160,110],agentes:['Agentes',230,120],archivos:['Archivos',230,140],cambios:['Cambios',230,120],prs:['PRs',230,140],terminal:['Terminal',300,130]};
-const CABEZA=45,APOYO=['agentes','archivos','cambios','prs','terminal'],FORMAS={ancha:'Horizontal',alta:'Vertical',chica:'Una a la vez'};
+const PIEZAS={chat:['Chat',310,240],chats:['Historial',160,110],agentes:['Agentes',230,120],archivos:['Archivos',230,140],cambios:['Cambios',230,120],arbol:['Árbol',230,140],prs:['PRs',230,140],terminal:['Terminal',300,130]};
+const CABEZA=45,APOYO=['agentes','archivos','cambios','arbol','prs','terminal'],FORMAS={ancha:'Horizontal',alta:'Vertical',chica:'Una a la vez'};
 const hoja=(...v)=>({v,a:v[0]}),division=d=>(...x)=>({d,h:x.map(p=>p[0]),t:x.map(p=>p[1])}),fila=division('fila'),col=division('col');
 const MODELOS={
   ancha:{'Clásica':()=>fila([hoja('chats'),16],[hoja('chat'),46],[hoja(...APOYO),38]),
-    'Mosaico':()=>fila([col([hoja('chats'),45],[hoja('archivos'),55]),22],[hoja('chat'),43],[col([hoja('agentes'),50],[hoja('cambios','prs','terminal'),50]),35]),
-    'Código al centro':()=>fila([hoja('archivos','chats'),20],[hoja('cambios','prs','terminal'),42],[col([hoja('chat'),62],[hoja('agentes'),38]),38])},
+    'Mosaico':()=>fila([col([hoja('chats'),45],[hoja('archivos'),55]),22],[hoja('chat'),43],[col([hoja('agentes'),50],[hoja('cambios','arbol','prs','terminal'),50]),35]),
+    'Código al centro':()=>fila([hoja('archivos','chats'),20],[hoja('cambios','arbol','prs','terminal'),42],[col([hoja('chat'),62],[hoja('agentes'),38]),38])},
   alta:{'Clásica':()=>col([fila([hoja('chats'),26],[hoja('chat'),74]),62],[hoja(...APOYO),38]),
-    'Mosaico':()=>col([hoja('chat'),48],[fila([hoja('agentes','chats'),50],[hoja('archivos'),50]),27],[hoja('cambios','prs','terminal'),25]),
-    'Chat abajo':()=>col([hoja('cambios','archivos','agentes','prs','terminal'),42],[fila([hoja('chats'),26],[hoja('chat'),74]),58])},
+    'Mosaico':()=>col([hoja('chat'),48],[fila([hoja('agentes','chats'),50],[hoja('archivos'),50]),27],[hoja('cambios','arbol','prs','terminal'),25]),
+    'Chat abajo':()=>col([hoja('cambios','archivos','agentes','arbol','prs','terminal'),42],[fila([hoja('chats'),26],[hoja('chat'),74]),58])},
   chica:{'Una a la vez':()=>hoja('chat','chats',...APOYO),'En dos partes':()=>col([hoja('chat','chats'),58],[hoja(...APOYO),42])}};
 
 /* Árbol: funciones sin interfaz */
@@ -45,12 +45,12 @@ function colocar(p,x,y,w,hh,sal={hojas:[],asas:[]},libre=false){if(p.vs){sal.hoj
 /* Estado */
 let forma=null,dist=null,activas=new Set,puestas=[],acomodando=false;
 function cargarDist(){const g=pref('distribucion')||{},ini=[...(pref('lado')===false?['chats']:[]),...(pref('panel')===false?APOYO:[])];dist={modo:FORMAS[g.modo]?g.modo:'auto'};
-  // Las distribuciones guardadas antes de que existieran PRs y Terminal los reciben junto a Cambios.
-  const alDia=n=>{try{if(!hojaDe(n,'prs'))hojaDe(n,'cambios').v.push('prs');if(!hojaDe(n,'terminal'))hojaDe(n,'prs').v.push('terminal')}catch{}return n};
+  // Las distribuciones guardadas antes de que existieran PRs, Terminal y Árbol los reciben junto a Cambios.
+  const alDia=n=>{try{if(!hojaDe(n,'prs'))hojaDe(n,'cambios').v.push('prs');if(!hojaDe(n,'terminal'))hojaDe(n,'prs').v.push('terminal');if(!hojaDe(n,'arbol')){const v=hojaDe(n,'prs').v;v.splice(v.indexOf('prs'),0,'arbol')}}catch{}return n};
   for(const f in FORMAS)dist[f]=valido(alDia(g[f]?.n))?{n:g[f].n,o:(g[f].o||[]).filter(v=>PIEZAS[v]&&v!=='chat')}:{n:Object.values(MODELOS[f])[0](),o:f==='chica'?[]:[...ini]}}
 const guardarDist=()=>pref('distribucion',dist);
-// En el chat general no hay archivos, cambios ni PRs que mostrar.
-const deApoyo=()=>!proyecto?APOYO:esGeneral(proyecto)?['archivos','cambios','prs']:[];
+// En el chat general no hay archivos, cambios, commits ni PRs que mostrar.
+const deApoyo=()=>!proyecto?APOYO:esGeneral(proyecto)?['archivos','cambios','arbol','prs']:[];
 const podada=f=>podar(dist[f].n,[...dist[f].o,...deApoyo()]);
 function elegirForma(w,hh){if(dist.modo!=='auto')return dist.modo;
   const cabe=f=>{const[a,b]=minimo(podada(f));return a<=w&&b<=hh},r=w/hh,base=r>1.2?'ancha':r<1.05?'alta':forma==='ancha'?'ancha':'alta';
@@ -58,7 +58,7 @@ function elegirForma(w,hh){if(dist.modo!=='auto')return dist.modo;
 const seVe=v=>activas.has(v);
 
 /* Interfaz */
-const EL={chats:$('lado'),chat:document.querySelector('main'),agentes:$('p-agentes'),archivos:$('p-archivos'),cambios:$('p-cambios'),prs:$('p-prs'),terminal:$('p-terminal')},cabezasEl=[],asasEl=[];
+const EL={chats:$('lado'),chat:document.querySelector('main'),agentes:$('p-agentes'),archivos:$('p-archivos'),cambios:$('p-cambios'),arbol:$('p-arbol'),prs:$('p-prs'),terminal:$('p-terminal')},cabezasEl=[],asasEl=[];
 const situar=(e,x,y,w,hh)=>Object.assign(e.style,{left:x+'px',top:y+'px',width:w+'px',height:hh+'px'});
 // Los elementos se reutilizan: si se crearan de nuevo, se perdería el arrastre o el clic a medias.
 function reserva(lista,i,crear){if(!lista[i]){lista[i]=crear(i);$('cuerpo').append(lista[i])}lista[i].hidden=false;return lista[i]}
@@ -69,7 +69,7 @@ function acomodar(){const c=$('cuerpo'),w=c.clientWidth,hh=c.clientHeight;if(!w|
   asas.forEach((a,i)=>{const e=reserva(asasEl,i,crearAsa);e.a=a;e.className='asa '+(a.f?'fila':'col');e.setAttribute('aria-orientation',a.f?'vertical':'horizontal');e.setAttribute('aria-valuenow',Math.round(a.r[a.k-1]/(a.r[a.k-1]+a.r[a.k])*100));a.f?situar(e,a.x-4,a.y,9,a.largo):situar(e,a.x,a.y-4,a.largo,9)});
   asasEl.slice(asas.length).forEach(e=>e.hidden=true);if(acomodando)pintarAcomodo()}
 function cabezas(){let i=0;for(const q of puestas){if(!conCabeza(q.vs))continue;const e=reserva(cabezasEl,i++,()=>h('div',{className:'vistas cabeza',role:'tablist'})),n=q.vs.includes('cambios')&&chat()?diffs[chat().id]?.archivos||0:0,k=q.vs+'|'+q.act+'|'+n;situar(e,q.x,q.y,q.w,CABEZA);
-    if(e.dataset.k!==k){const foco=e.contains(document.activeElement);e.dataset.k=k;e.replaceChildren(...q.vs.map(v=>h('button',{role:'tab','aria-selected':v===q.act,'data-v':v},PIEZAS[v][0],v==='cambios'&&n?h('small',{},n):null)));if(foco)e.querySelector('[aria-selected=true]').focus()}
+    if(e.dataset.k!==k){const foco=e.contains(document.activeElement);e.dataset.k=k;e.replaceChildren(...q.vs.map(v=>h('button',{role:'tab','aria-selected':v===q.act,'data-v':v},PIEZAS[v][0],v==='cambios'&&n?h('small',{},n):null)));const act=e.querySelector('[aria-selected=true]');if(foco)act.focus();if(act)e.scrollLeft=Math.max(0,act.offsetLeft+act.offsetWidth/2-e.clientWidth/2)}
     e.onclick=ev=>{const v=ev.target.closest('[data-v]')?.dataset.v;if(v)mostrar(v)}}
   cabezasEl.slice(i).forEach(e=>e.hidden=true)}
 function aplicar(){guardarDist();acomodar();lado();panel()}

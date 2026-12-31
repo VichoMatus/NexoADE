@@ -56,6 +56,9 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .fila:hover time,.fila:focus-within time{display:none}
 #lado .nuevo{display:flex;align-items:center;gap:9px;text-align:left;margin-bottom:10px;padding:7px 10px}
 #lado p{padding:7px 10px}
+#lado h2{font-size:12.5px;font-weight:400;color:var(--tenue);padding:12px 10px 4px}#lado .nuevo+h2{padding-top:0}
+.renombrar{flex:1;min-width:0;padding:7px 10px;background:none;border:0;border-radius:8px}
+.fila .cerrar+.cerrar{margin-left:-4px}.fila .cerrar:has(+.cerrar){margin-right:0}
 
 /* Chat */
 main{display:flex;flex-direction:column;container-type:inline-size}
@@ -106,7 +109,7 @@ code{font:12.5px var(--codigo);background:var(--activo);border-radius:4px;paddin
 #error{background:color-mix(in srgb,var(--c-coral) 18%,#000);border-radius:10px;padding:9px 14px;margin-bottom:10px}
 
 /* Mosaicos */
-#p-agentes,#p-archivos,#p-cambios,#p-prs,#p-terminal{display:flex;flex-direction:column}
+#p-agentes,#p-archivos,#p-cambios,#p-arbol,#p-prs,#p-terminal{display:flex;flex-direction:column}
 .cabeza{position:absolute;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
 .asa{position:absolute;z-index:2;touch-action:none;--d:90deg;background:linear-gradient(var(--d),transparent 4px,var(--linea) 4px 5px,transparent 5px)}
 .asa.fila{cursor:col-resize}
@@ -619,3 +622,40 @@ progress{width:100%;height:6px;accent-color:var(--c-azul)}progress[hidden]{displ
 #abierto>div{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border:1px solid var(--linea);border-radius:12px}
 #abierto .que{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #abierto button{flex:none}#abierto .enlace{padding:0}
+
+/* Vista previa de un commit */
+#commit{width:min(980px,94vw);height:min(680px,90vh)}
+#commit form{display:grid;grid-template:minmax(0,1fr) auto/minmax(280px,5fr) 7fr;height:100%}
+.datos-commit{display:flex;flex-direction:column;gap:12px;padding:20px;overflow:auto;border-right:1px solid var(--linea)}
+.datos-commit h2{font-size:17px}.datos-commit textarea{min-height:96px;resize:vertical}.datos-commit>small:empty{display:none}.datos-commit>small{margin-top:-6px}
+.lugar-commit{display:flex;gap:12px;font-size:13.5px;margin-top:4px}.lugar-commit>div{flex:1;min-width:0}.lugar-commit>div>div{height:54px;overflow:hidden;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.lugar-commit strong,.anterior{font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px}.anterior{line-height:26px}
+.lugar-commit>div>div>span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini-arbol{width:20px;height:92px;flex:none}.mini-arbol .linea{stroke:var(--c-azul)}.mini-arbol .nuevo{fill:var(--c-azul);stroke:none}.mini-arbol .viejo{fill:var(--alza);stroke:var(--c-azul)}
+#commit section{overflow:auto;padding:20px 16px;min-width:0}#commit .total{margin:0 6px 10px;font-size:13.5px}#commit section>.peligro{margin:0 6px 10px;font-size:13.5px}
+#commit footer{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:12px 20px;border-top:1px solid var(--linea)}
+@media(max-width:700px){#commit form{grid-template:auto auto auto/minmax(0,1fr);overflow:auto;height:100%}.datos-commit{border-right:0;overflow:visible}#commit section{overflow:visible}#commit footer{position:sticky;bottom:0;background:var(--alza)}}
+.plegados summary{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;cursor:pointer;font-size:13.5px;list-style:none}.plegados summary:hover{background:var(--activo)}
+.plegados .ruta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.plegados .tipo{width:16px;height:16px;flex:none}.plegados summary>span:not(.ruta){flex:none;font-size:12.5px}
+.plegados .codigo{margin:2px 0 12px;background:var(--fondo)}#p-arbol .plegados .codigo{background:var(--alza)}
+
+/* Árbol de commits */
+#p-arbol{container-type:inline-size}
+.commits{flex:1;min-height:0;overflow:auto;padding:0 8px 12px}
+.fila-commit{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px 0 4px;text-align:left;font-size:13.5px;border-radius:6px;content-visibility:auto;contain-intrinsic-height:34px}
+.trazos{flex:none;width:auto;height:34px;stroke-width:1.8;overflow:hidden}
+.refs{display:flex;gap:5px;flex:0 1 auto;max-width:46%;min-width:0;align-items:center;font-size:12px}.refs:empty{display:none}
+.ref{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:1px 7px;border-radius:5px;font-size:12px;line-height:18px;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent);overflow:hidden;white-space:nowrap}
+.ref>span{overflow:hidden;text-overflow:ellipsis}.ref svg{width:11px;height:11px;flex:none;stroke-width:2.2}.ref.actual{background:var(--c);color:#000}.ref.remota{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent)}.ref.etiqueta{color:var(--medio);background:var(--activo)}
+.fila-commit .que{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fila-commit .quien{flex:0 1 auto;max-width:26%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tenue);font-size:12.5px}.fila-commit time{flex:none;min-width:44px;text-align:right;color:var(--tenue);font-size:12.5px}
+.fila-commit.pendiente .que{color:var(--c-ambar)}
+@container(max-width:480px){.fila-commit:not(.pendiente) .quien{display:none}.refs{max-width:40%}}@container(max-width:340px){.fila-commit .quien,.fila-commit time{display:none}}
+.mas-commits{margin:10px 8px}
+.mensaje-commit{margin-top:10px;font-size:13.5px;color:var(--medio)}
+.ramas-commit{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px;font-size:13.5px}.ramas-commit li{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.ramas-commit li>span{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}.ramas-commit small{margin-left:8px}.ramas-commit svg{flex:none;color:var(--tenue)}
+.plegados summary>svg:first-child{width:12px;height:12px;flex:none;color:var(--tenue)}.plegados details[open] summary>svg:first-child{transform:rotate(90deg)}
+#commit footer button{flex:none}
+/* Si las pestañas no caben, se achican antes de tener que deslizarlas. */
+.vistas.cabeza{container-type:inline-size;overflow-x:auto;scrollbar-width:none}@container(max-width:430px){.vistas.cabeza>button{padding-inline:6px;font-size:13px}}
+.ref.actual{flex:none;max-width:130px}

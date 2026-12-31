@@ -2,6 +2,7 @@
 use crate::general;
 use crate::fotos::{self, Visto};
 use crate::github;
+use crate::historia;
 use crate::prueba;
 use crate::sistema;
 use crate::skills::{self, Skill, Usada, Uso};
@@ -199,10 +200,21 @@ pub const TEMAS: [&str; 8] = ["problema", "usuarios", "alcance", "pantallas", "d
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Accion { pub t: f64, pub rol: String, pub texto: String }
 
+impl Mision { /// Cómo se llama el chat: su tema o, si aún no se sabe, lo primero que pidió la persona.
+    pub fn titulo(&self) -> &str { if self.nombre.is_empty() { self.objetivo.lines().next().unwrap_or("") } else { &self.nombre } } }
+/// Si el chat todavía no tiene nombre, el Director lo pone en la misma respuesta: no gasta una consulta aparte.
+fn con_nombre(mut esquema: Value, m: &Mision) -> Value {
+    if !m.nombre.is_empty() { return esquema; }
+    esquema["required"].as_array_mut().unwrap().push("chat".into());
+    esquema["properties"]["chat"] = json!({"type":"string","description":"De qué trata este chat, para reconocerlo en una lista: de 2 a 6 palabras, en el idioma de la persona, sin punto final. Nombra el tema en vez de repetir su mensaje; por ejemplo, «Botón de pago del carrito». Vacío si todavía no hay un tema, como en un saludo"});
+    esquema
+}
+
 /// Un chat dentro de un proyecto. El worktree existe solo mientras hay trabajo sin guardar.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Mision {
-    pub id: String, pub objetivo: String, pub repo: String, pub rama: String, pub worktree: Option<String>, pub base: String,
+    /// `objetivo` es el primer mensaje; `nombre`, de qué trata el chat, según el Director o la persona.
+    pub id: String, pub objetivo: String, #[serde(default)] pub nombre: String, pub repo: String, pub rama: String, pub worktree: Option<String>, pub base: String,
     pub estado: Estado, pub t: f64, pub hay_cambios: bool, pub observaciones: bool,
     pub roles: Vec<Rol>, pub notas: Vec<Nota>, pub pases: Vec<Pase>, pub mensajes: Vec<Mensaje>, pub acciones: Vec<Accion>,
     /// Sesión de quien programó por última vez; vale solo dentro del worktree actual.
@@ -229,6 +241,8 @@ pub struct Mision {
     #[serde(default)] pub sin_mios: bool,
     /// Comando con que se abre la app, según lo último que dijo el equipo. «Probar» lo propone.
     #[serde(default)] pub como_abrir: Option<String>,
+    /// Título que propuso quien programó para el próximo commit.
+    #[serde(default)] pub commit: Option<String>,
     /// Texto de las skills elegidas para el mensaje en curso.
     #[serde(skip)] pub guia: String,
     /// Fotos de la app que se están revisando. Quien programa las recibe solo si el Probador devolvió el trabajo.
@@ -236,7 +250,7 @@ pub struct Mision {
 }
 
 /// Windows corta las rutas en 260 letras si no se le pide lo contrario.
-const LARGAS: &[&str] = if cfg!(windows) { &["-c", "core.longpaths=true"] } else { &[] };
+pub const LARGAS: &[&str] = if cfg!(windows) { &["-c", "core.longpaths=true"] } else { &[] };
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let o = sistema::programa("git").arg("-C").arg(dir).args(LARGAS).args(args).output().map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
@@ -292,7 +306,7 @@ pub fn crear_proyecto(padre: &Path, nombre: &str, idea: &str) -> Result<PathBuf,
 }
 
 /// Sin nombre ni correo, Git no hace commits. Si la persona nunca los configuró, se usan unos locales, solo en este proyecto.
-fn identidad(d: &Path) -> Result<(), String> {
+pub fn identidad(d: &Path) -> Result<(), String> {
     if git(d, &["var", "GIT_AUTHOR_IDENT"]).is_ok() && git(d, &["var", "GIT_COMMITTER_IDENT"]).is_ok() { return Ok(()); }
     let yo = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "nexoade".into());
     for (k, v) in [("user.name", yo.clone()), ("user.email", format!("{yo}@localhost"))] { if git(d, &["config", k]).is_err() { git(d, &["config", k, &v])?; } }
@@ -361,7 +375,7 @@ impl Corrida {
 
     pub fn crear(proyecto: &Path, datos: &Path, motor: Arc<dyn Motor>, avisar: Aviso) -> Result<Arc<Self>, String> {
         if !proyecto.is_dir() { return Err("La carpeta del proyecto ya no existe.".into()); }
-        let m = Mision { id: milis().to_string(), objetivo: String::new(), fotos: vec![], encargos: vec![], repo: sistema::texto(proyecto), rama: String::new(), worktree: None, base: String::new(),
+        let m = Mision { id: milis().to_string(), objetivo: String::new(), nombre: String::new(), commit: None, fotos: vec![], encargos: vec![], repo: sistema::texto(proyecto), rama: String::new(), worktree: None, base: String::new(),
             estado: Estado::Espera, t: 0.0, hay_cambios: false, observaciones: false, roles: vec![], notas: vec![], pases: vec![], mensajes: vec![],
             acciones: vec![], sesion: None, sesion_de: String::new(), sesion_director: None, guardado: false, pr: None, subido: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, sin_mios: false, como_abrir: None, relevos: vec![], guia: String::new() };
         Ok(Self::cargar(m, datos, motor, avisar))
@@ -400,6 +414,17 @@ impl Corrida {
             }
         }
         (queda.join("\n").trim_end().to_string(), v)
+    }
+    /// El nombre que puso el Director. Nunca cambia uno que ya existe.
+    fn anotar_nombre(&self, datos: Option<&Value>) {
+        let n = historia::corto(datos.and_then(|d| d["chat"].as_str()).unwrap_or(""), 60);
+        if !n.is_empty() && self.foto().nombre.is_empty() { self.cambiar(|m| m.nombre = n); }
+    }
+    pub fn nombrar(&self, nombre: &str) -> Result<(), String> {
+        let n = historia::corto(nombre, 80);
+        if n.is_empty() { return Err("Escribe un nombre para el chat.".into()); }
+        self.cambiar(|m| m.nombre = n);
+        Ok(())
     }
     /// Si quien dirige o programa dice cómo se abre la app, queda anotado para el botón «Probar».
     fn anotar_apertura(&self, rol: &str, texto: String) -> String {
@@ -711,7 +736,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
             "orden":{"type":"string","description":"El comando para `sh`, sin comillas invertidas ni comentarios. Casi siempre vacío: solo si lo que pide necesita su computador"},
             "para":{"type":"string","description":"Qué hace ese comando, en una frase simple. Di claramente si solo mira o si cambia, instala o borra algo. Vacío si no hay comando"}}});
             if consulta { e["required"].as_array_mut().unwrap().push("consulta".into()); e["properties"]["consulta"] = json!({"type":"string","description":"Vacío si puedes responder con lo que sabes. Si hace falta información actual o la persona pide buscar algo, una pregunta para el Consultor, que buscará en internet y te traerá el resultado antes de que respondas. No incluyas datos privados. Si preguntas, deja vacío lo demás"}); }
-            e };
+            con_nombre(e, &m) };
         let mut consultas = if consultor.is_some() { MAX_CONSULTAS } else { 0 };
         let mut seguidos = 0;
         loop {
@@ -723,6 +748,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
             prompt = if self.foto().sesion_director.is_some() { sigue } else { format!("{prompt}\n\n{sigue}") };
             r = self.agente(control, director, "Leer el informe", prompt.clone(), Some(esquema(consultas > 0)))?;
         }
+        self.anotar_nombre(r.datos.as_ref());
         let campo = |k: &str| r.datos.as_ref().and_then(|d| d[k].as_str()).unwrap_or("").trim().to_string();
         let (mut texto, orden, para) = (campo("respuesta"), campo("orden"), campo("para"));
         if r.datos.is_none() { texto = r.texto.trim().into(); }
@@ -805,14 +831,15 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         let prompt = format!("Ayudas a la persona a cargo a convertir una idea en un proyecto bien pensado, antes de escribir código. {}\n\nEntrevístala por rondas. En cada una haz de 3 a 5 preguntas, las que más cambien el resultado primero, y no repitas lo que ya respondió. Cuestiona de verdad: di qué supuesto te parece débil, qué se contradice, qué parte sobra para una primera versión y si existe una alternativa más simple. Sé amable y directo.\nTemas por aclarar: {}. Marca un tema como claro solo si tienes lo necesario para programarlo sin adivinar.\nSi algo no aplica a esta idea, dalo por claro. Mientras queden temas sin aclarar, deja el plan vacío y sigue preguntando. Cuando todos estén claros, o si la persona pide avanzar, no hagas más preguntas y entrega el plan: qué se construye y para quién, qué queda fuera de la primera versión, tecnología elegida y por qué, estructura, etapas cortas que se puedan probar una a una, y los supuestos que hiciste por ella.\n\n{}",
             m.proyecto.nivel(), TEMAS.join(", "), conversacion(m, &director.id));
         let texto = |d: &str| json!({"type":"string","description":d});
-        let r = self.agente(control, director, "Pensar tu idea", prompt, Some(json!({
+        let r = self.agente(control, director, "Pensar tu idea", prompt, Some(con_nombre(json!({
             "type":"object","additionalProperties":false,"required":["respuesta","claros","preguntas","plan"],"properties":{
                 "respuesta": texto("Lo que entendiste y tu cuestionamiento, en pocas frases. Sin repetir las preguntas ni el plan"),
                 "claros":{"type":"array","description":"Temas que ya están claros","items":{"type":"string","enum":TEMAS}},
                 "preguntas":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["pregunta","porque","opciones"],"properties":{
                     "pregunta": texto("Una sola pregunta concreta"), "porque": texto("Qué decisión depende de esto, en una frase"),
                     "opciones":{"type":"array","description":"De 2 a 4 respuestas posibles y cortas, la que recomiendas primero; vacío si es abierta","items":{"type":"string"}}}}},
-                "plan": texto("Vacío mientras haya preguntas. Si no, el plan completo en Markdown simple")}})))?;
+                "plan": texto("Vacío mientras haya preguntas. Si no, el plan completo en Markdown simple")}}), m)))?;
+        self.anotar_nombre(r.datos.as_ref());
         let d = r.datos.ok_or_else(|| "El director no entregó una respuesta válida.".to_string())?;
         let respuesta = d["respuesta"].as_str().unwrap_or("").to_string();
         let mut e: Entrevista = serde_json::from_value(d).map_err(|_| "El director no entregó una respuesta válida.".to_string())?;
@@ -859,7 +886,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
                 e["required"].as_array_mut().unwrap().push("revisar".into());
                 e["properties"]["revisar"] = json!({"type":"array","items":{"type":"integer"},"description":"Números de los PRs que el equipo debe revisar, hasta 3. Vacío si la persona no pidió revisar ni evaluar un PR. Si pones alguno, deja vacíos los demás textos"});
             }
-            e };
+            con_nombre(e, &m) };
         let consultor = activos.iter().find(|r| r.tipo == Tipo::Consultor);
         let pedido = m.mensajes.iter().rev().find(|x| x.rol == "yo").map_or("", |x| &x.texto);
         let (mut consultas, mut revisan, mut informes) = (if consultor.is_some() { MAX_CONSULTAS } else { 0 }, revisan, String::new());
@@ -904,6 +931,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         }
         let campo = |k: &str| r.datos.as_ref().and_then(|d| d[k].as_str()).map(String::from).ok_or_else(|| "El director no entregó una respuesta válida.".to_string());
         let (respuesta, encargo) = (campo("respuesta")?, campo("encargo")?);
+        self.anotar_nombre(r.datos.as_ref());
         let (respuesta, acceso) = self.pedidos(self.anotar_apertura(&director.id, respuesta));
         self.cambiar(|m| m.mensajes.push(Mensaje { t: m.t, rol: director.id.clone(), texto: respuesta, prs: revisados, acceso, ..Default::default() }));
         if encargo.trim().is_empty() { return Ok(r.datos.is_some_and(|d| d["explicar"] == true)); }
@@ -928,7 +956,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         // El intento del Junior no le quita correcciones al Senior.
         let ultima = MAX_VUELTAS + (editor.tipo == Tipo::Junior) as usize;
         let comprueba = match m.proyecto.verificar.trim() { "" => String::new(), v => format!("\n\nCuando termines, NexoADE correrá `{v}` y te devolverá el error si falla. No lo corras tú ni lo dejes como pendiente.") };
-        let original = format!("Mensaje de la persona a cargo:\n{pedido}\n\nEncargo del director:\n{encargo}{plan}{comprueba}\n\nAl terminar, resume en un máximo de tres frases qué cambiaste y qué conviene probar. Si tomaste un atajo o dejaste algo sin comprobar, dilo en una línea aparte que empiece con «Pendiente:».");
+        let original = format!("Mensaje de la persona a cargo:\n{pedido}\n\nEncargo del director:\n{encargo}{plan}{comprueba}\n\nAl terminar, resume en un máximo de tres frases qué cambiaste y qué conviene probar. Si tomaste un atajo o dejaste algo sin comprobar, dilo en una línea aparte que empiece con «Pendiente:». Cierra con una última línea «Commit: » y un título para guardar todo lo que lleva cambiado este trabajo: qué hace, en menos de 60 letras y en el idioma de la persona. No hagas tú el commit.");
         // Un solo intento: insistir con quien no pudo suele costar más que pasarlo a tiempo.
         let escalar = |motivo: &str, detalle: &str| {
             let j = junior.map_or("Junior", |j| j.nombre.as_str());
@@ -944,7 +972,9 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
                 Err(Corte::Fallo(e)) if es_junior => { encargo = escalar(&format!("no pudo terminar ({})", recorte(e.trim().trim_end_matches('.'), 300)), ""); editor = senior; continue; }
                 r => r?,
             };
-            self.decir(&editor.id, r.texto.clone(), false);
+            let (texto, titulo) = historia::leer_titulo(&r.texto);
+            if titulo.is_some() { self.cambiar(|m| m.commit = titulo); }
+            self.decir(&editor.id, texto, false);
             let diff = self.diff()?;
             if es_junior && diff == antes { encargo = escalar("no hizo cambios", &format!("Su respuesta:\n{}", r.texto)); editor = senior; continue; }
             self.cambiar(|m| { m.hay_cambios = !diff.trim().is_empty(); m.observaciones = false; m.fotos.clear(); });
@@ -1111,22 +1141,10 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
     }
     pub fn seguir_sin_mios(&self) { self.cambiar(|m| m.sin_mios = true); }
     /// Guarda en un commit, en la rama actual de la persona, todo lo que tiene pendiente en su carpeta.
-    pub fn guardar_mios(&self, titulo: &str) -> Result<(), String> {
+    pub fn guardar_mios(&self, titulo: &str, cuerpo: &str, arbol: Option<&str>) -> Result<(), String> {
         let m = self.foto();
         if m.estado == Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
-        let titulo = titulo.trim();
-        if titulo.is_empty() { return Err("Escribe qué cambiaste.".into()); }
-        let repo = Path::new(&m.repo);
-        // Con una fusión a medias, agregar todo daría por resueltos los conflictos.
-        for f in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"] {
-            if git(repo, &["rev-parse", "--git-path", f]).is_ok_and(|p| repo.join(p.trim()).exists()) { return Err("Hay una fusión de Git sin terminar en tu carpeta. Termínala o cancélala antes de guardar.".into()); }
-        }
-        let indice = repo.join(git(repo, &["rev-parse", "--git-path", "index"])?.trim());
-        let antes = std::fs::read(&indice).ok();
-        let r = git(repo, &["add", "-A", ":/"]).and_then(|_| git(repo, &["commit", "-m", titulo]));
-        // Si no se pudo, lo que la persona ya había preparado queda como estaba.
-        if r.is_err() { if let Some(a) = antes { let _ = std::fs::write(&indice, a); } }
-        r.map(|_| ()).map_err(|e| format!("Git no pudo guardar el commit: {e}"))
+        historia::guardar(Path::new(&m.repo), titulo, cuerpo, arbol)
     }
 
     fn asegurar_worktree(&self) -> Result<(), String> {
@@ -1145,7 +1163,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         let (rama, base) = match previa {
             Some(p) => { git(repo, &["worktree", "add", &wt, &m.rama])?; (m.rama.clone(), p) }
             None => {
-                let rama = format!("nexoade/{}-{}", slug(&m.objetivo), &sufijo[sufijo.len() - 6..]);
+                let rama = format!("nexoade/{}-{}", slug(m.titulo()), &sufijo[sufijo.len() - 6..]);
                 git(repo, &["worktree", "add", "-b", &rama, &wt, &head])?;
                 (rama, head)
             }
@@ -1160,30 +1178,31 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
     pub fn diff(&self) -> Result<String, String> {
         let m = self.foto();
         let Some(w) = &m.worktree else { return Ok(String::new()) };
-        // La interfaz lo pide mientras el equipo trabaja: un índice aparte evita chocar con el Git que use un agente.
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let d = Path::new(w);
-        let indice = d.join(git(d, &["rev-parse", "--git-path", "index"])?.trim());
-        let aparte = indice.with_file_name(format!("nexoade-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        // Git compara la fecha del índice para notar ediciones hechas en el mismo instante, así que la copia la conserva.
-        std::fs::copy(&indice, &aparte).and_then(|_| std::fs::File::options().write(true).open(&aparte)?.set_modified(indice.metadata()?.modified()?)).map_err(|e| format!("No se pudieron leer los cambios: {e}"))?;
-        let git = |a: &[&str]| { let o = sistema::programa("git").arg("-C").arg(d).args(LARGAS).args(["-c", "core.quotePath=false"]).args(a).env("GIT_INDEX_FILE", &aparte).output().map_err(|e| e.to_string())?; if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) } };
-        let r = git(&["add", "-A"]).and_then(|_| git(&["diff", "--no-ext-diff", "--no-color", "--no-renames", "--cached", &m.base]));
-        let _ = std::fs::remove_file(&aparte);
-        r
+        historia::aparte(Path::new(w), |git| { let mut a = historia::DIFF.to_vec(); a.push(&m.base); git(&a) })
+    }
+    /// Cómo quedará el commit del equipo.
+    pub fn previa(&self) -> Result<historia::Previa, String> {
+        let m = self.foto();
+        if m.estado == Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
+        historia::previa(Path::new(m.worktree.as_ref().ok_or("No hay cambios para guardar.")?), Some(&m.base))
     }
 
-    pub fn guardar(&self) -> Result<(), String> {
+    /// Sin título, usa el que propuso quien programó o el nombre del chat.
+    pub fn guardar(&self, titulo: Option<&str>, cuerpo: &str, arbol: Option<&str>) -> Result<(), String> {
         let mut m = self.mision.lock().unwrap();
         if m.estado == Estado::Viva { return Err("Espera a que el equipo termine.".into()); }
         let d = PathBuf::from(m.worktree.as_ref().ok_or("No hay cambios para guardar.")?);
-        git(&d, &["add", "-A"])?;
-        let titulo: String = m.objetivo.lines().next().unwrap_or("Cambio de NexoADE").chars().take(72).collect();
-        git(&d, &["commit", "-m", &titulo])?;
+        // Si un agente ya hizo el commit por su cuenta, no queda nada que agregar.
+        let hecho = git(&d, &["status", "--porcelain"])?.trim().is_empty() && git(&d, &["rev-parse", "HEAD"])?.trim() != m.base;
+        if !hecho {
+            let titulo = titulo.map(String::from).or(m.commit.clone()).unwrap_or_else(|| historia::corto(m.titulo(), 72));
+            historia::guardar(&d, if titulo.is_empty() { "Cambio de NexoADE" } else { &titulo }, cuerpo, arbol)?;
+        }
         // El commit ya está en la rama; si el worktree no se puede quitar, solo queda ocupando espacio.
         let _ = git(Path::new(&m.repo), &["worktree", "remove", &d.to_string_lossy()]);
         m.worktree = None;
         m.encargos.clear();
+        m.commit = None;
         m.guardado = true;
         m.subido = false;
         m.hay_cambios = false;
@@ -1237,6 +1256,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         git(&r, &["worktree", "remove", "--force", &w])?;
         m.worktree = None;
         m.encargos.clear();
+        m.commit = None;
         if !m.guardado { git(&r, &["branch", "-D", &m.rama])?; }
         m.hay_cambios = false;
         m.observaciones = false;
@@ -1268,7 +1288,7 @@ fn contexto_app(m: &Mision, rol: &Rol, dir: &Path) -> String {
 - «Probar»: {boton} Abre la app real en la sesión de la persona y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando. Una advertencia en su registro no es la causa de un problema solo por aparecer ahí. Que abra y cierre sin errores no prueba que se haya visto ni que funcione: no lo des por comprobado hasta que ella lo diga. {abre} Para decir con qué comando se abre, o corregirlo, el Director o quien programa agrega al final de su respuesta una línea aparte con «Probar: » y el comando completo: el botón lo toma de ahí y la persona no tiene que escribirlo. Corre en una copia limpia, desde la carpeta principal, así que incluye instalar las dependencias, por ejemplo `bun install && bun run dev`. No agregues esperas ni `xdg-open`: si la app escribe su dirección local, NexoADE abre el navegador.\n\
 - Comandos: {comandos}. Si la persona tiene que ejecutar uno, el Director o quien programa lo escribe completo en un bloque ```bash aparte, sin `$` ni la salida esperada: bajo el bloque ella elige si lo ejecuta NexoADE, que deja el resultado en el chat, o ella misma en la terminal que tiene dentro de NexoADE. Parte en {donde}, así que no uses `cd` para llegar ahí. No sirve para respuestas interactivas.{} Usa esos bloques solo para lo que ella deba ejecutar.\n\
 - Fotos: el Probador {fotos}.\n\
-- «Guardar en rama»: hace el commit. «Crear PR»: sube la rama a GitHub.\n\n\
+- «Guardar en rama»: muestra cómo quedará el commit, con su título y sus archivos, y lo hace cuando la persona lo confirma. El panel «Árbol» muestra los commits y las ramas del proyecto. «Crear PR»: sube la rama a GitHub.\n\n\
 Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display(), if cfg!(windows) { " La persona usa Windows: aunque el bloque diga bash, los comandos corren con `cmd.exe`, así que escríbelos para él, incluido el de «Probar»." } else { "" })
 }
 
@@ -1482,7 +1502,9 @@ mod pruebas {
                     let ultimo = p.prompt.rsplit("a cargo:\n").next().unwrap();
                     r.sesion = Some("d".into());
                     r.datos = Some(json!({"respuesta":"Voy","encargo": if ultimo.contains('?') { "" } else { "Hazlo" }, "explicar": ultimo.contains("funciona")}));
-                    let puede = p.esquema.unwrap()["properties"]["quien"].is_object();
+                    let e = p.esquema.unwrap();
+                    if p.prompt.contains("carrito") && e["properties"]["chat"].is_object() { r.datos.as_mut().unwrap()["chat"] = json!(if ultimo.contains("Hola") { "" } else { "«Pago del carrito»." }); }
+                    let puede = e["properties"]["quien"].is_object();
                     if ultimo.contains("chico") { assert!(puede || ultimo.contains("solo")); r.datos.as_mut().unwrap()["quien"] = json!("junior"); }
                 }
                 Tipo::Junior => {
@@ -1498,7 +1520,7 @@ mod pruebas {
                     if p.prompt.contains("devuelto") { assert!(p.prompt.contains("a.txt:1") && p.reanudar.is_some()); assert_eq!(p.imagenes.len(), if p.prompt.contains("Probador:") { 2 } else { 0 }); }
                     accion("Escribió nuevo.txt".into());
                     std::fs::write(p.dir.join("nuevo.txt"), format!("v{n}")).unwrap();
-                    r.texto = "Hecho".into(); r.sesion = Some("s1".into());
+                    r.texto = if p.prompt.contains("carrito") { "Hecho\n\nCommit: Agrega el pago" } else { "Hecho" }.into(); r.sesion = Some("s1".into());
                 }
                 Tipo::Control => {
                     assert!(p.prompt.contains("nuevo.txt"));
@@ -1531,7 +1553,7 @@ mod pruebas {
         let m = decirle(&c, "¿Qué hace esto?");
         assert_eq!((m.estado, m.mensajes.len(), m.worktree.is_none()), (Estado::Espera, 2, true));
         assert!(git(&repo, &["branch", "--list", "nexoade/*"]).unwrap().is_empty());
-        assert!(c.guardar().is_err());
+        assert!(c.guardar(None, "", None).is_err());
     }
 
     #[test]
@@ -1542,7 +1564,7 @@ mod pruebas {
         assert!(m.pases.iter().any(|p| p.de == "seguridad" && p.a == "senior"));
         assert!(m.notas.iter().all(|n| n.fin.is_some()));
         assert!(!repo.join("nuevo.txt").exists(), "el proyecto original no se toca");
-        c.guardar().unwrap();
+        c.guardar(None, "", None).unwrap();
         let ver = |rama: &str| git(&repo, &["show", &format!("{rama}:nuevo.txt")]).unwrap();
         assert_eq!(ver(&m.rama), "v1");
         // Sigue sobre la misma rama y, al descartar, conserva lo guardado.
@@ -1708,15 +1730,15 @@ mod pruebas {
         std::fs::create_dir_all(gancho.parent().unwrap()).unwrap();
         std::fs::write(&gancho, "#!/bin/sh\necho no pasa >&2; exit 1\n").unwrap();
         #[cfg(unix)] std::fs::set_permissions(&gancho, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        assert!(c.guardar_mios("Lo mío").unwrap_err().contains("no pasa"));
+        assert!(c.guardar_mios("Lo mío", "", None).unwrap_err().contains("no pasa"));
         assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]).unwrap(), "");
         std::fs::remove_file(gancho).unwrap();
         // Con una fusión a medias tampoco.
         std::fs::write(repo.join(".git/MERGE_HEAD"), git(&repo, &["rev-parse", "HEAD"]).unwrap()).unwrap();
-        assert!(c.guardar_mios("Lo mío").is_err());
+        assert!(c.guardar_mios("Lo mío", "", None).is_err());
         std::fs::remove_file(repo.join(".git/MERGE_HEAD")).unwrap();
-        c.guardar_mios("Lo mío").unwrap();
-        assert!(pendientes(&repo).unwrap().is_empty() && c.guardar_mios(" ").is_err());
+        c.guardar_mios("Lo mío", "", None).unwrap();
+        assert!(pendientes(&repo).unwrap().is_empty() && c.guardar_mios(" ", "", None).is_err());
         let m = decirle(&c, "Hazlo");
         assert_eq!(std::fs::read_to_string(Path::new(m.worktree.as_ref().unwrap()).join("a.txt")).unwrap(), "mío", "ahora sí lo ve");
         // Quien prefiere seguir sin ellos no vuelve a ver la pregunta en ese chat.
@@ -1765,6 +1787,25 @@ mod pruebas {
         git(&repo, &["commit", "-qm", "v2"]).unwrap();
         let m = decirle(&c, "Añade un archivo");
         assert!(m.mensajes[0].texto.contains("ya incluye") && m.mensajes[1].texto == "Añade un archivo" && m.hay_cambios);
+    }
+
+    #[test]
+    fn el_chat_se_llama_segun_su_tema() {
+        let (c, repo) = montar("nombre", 0, false);
+        // Un saludo todavía no tiene tema; después el Director lo nombra, y nadie más lo cambia.
+        let m = decirle(&c, "Hola, ¿ves el carrito?");
+        assert_eq!((m.nombre.as_str(), m.titulo()), ("", "Hola, ¿ves el carrito?"));
+        let m = decirle(&c, "Agrega el pago al carrito");
+        assert_eq!((m.titulo(), m.commit.as_deref()), ("Pago del carrito", Some("Agrega el pago")));
+        assert!(m.rama.starts_with("nexoade/pago-del-carrito-") && m.mensajes.iter().any(|x| x.texto == "Hecho"), "{}", m.rama);
+        let p = c.previa().unwrap();
+        assert!(p.diff.contains("nuevo.txt") && p.rama.as_deref() == Some(m.rama.as_str()));
+        c.guardar(None, "Detalle", Some(&p.arbol)).unwrap();
+        assert_eq!(git(&repo, &["log", "-1", "--format=%B", &m.rama]).unwrap().trim(), "Agrega el pago\n\nDetalle");
+        assert!(c.foto().commit.is_none() && c.previa().is_err());
+        assert!(c.nombrar(" ").is_err());
+        c.nombrar("Mi nombre").unwrap();
+        assert_eq!(decirle(&c, "¿Y el carrito?").nombre, "Mi nombre");
     }
 
     #[test]
