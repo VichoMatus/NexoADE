@@ -1,10 +1,11 @@
 //! Dictado: graba el micrófono solo mientras la persona lo pide y lo transcribe en su computador con whisper.cpp.
 //! El transcriptor y su modelo se descargan una vez, cuando ella acepta. La grabación se borra apenas se transcribe.
-use crate::motor::en_path;
+use crate::sistema::{self, en_path, programa as abrir_programa};
 use serde::Serialize;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use crate::sistema::Aparte;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,11 @@ const HERTZ: usize = 16_000;
 const SILENCIO: f32 = 0.003;
 const INVENTOS: [&str; 7] = ["suscríbete", "suscríbete al canal", "gracias por ver el video", "gracias por ver el vídeo", "gracias por ver", "subtítulos realizados por la comunidad de amara.org", "thanks for watching"];
 
-struct Grabacion { hijo: Child, archivo: PathBuf, desde: Instant }
+/// Con qué nombre queda en este computador.
+const PROGRAMA: &str = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
+const PUBLICADO: &str = if cfg!(windows) { "nexoade-voz-windows-x86_64.exe" } else { "nexoade-voz-linux-x86_64" };
+
+struct Grabacion { microfono: Microfono, archivo: PathBuf, desde: Instant }
 static GRABANDO: Mutex<Option<Grabacion>> = Mutex::new(None);
 static BAJANDO: Mutex<Option<Child>> = Mutex::new(None);
 
@@ -31,7 +36,7 @@ pub struct Estado { pub lista: bool, pub bajado: u64, pub total: u64 }
 pub struct Nivel { pub segundos: f32, pub volumen: f32, /** Ya llegó algo del micrófono. */ pub oye: bool }
 
 fn carpeta(datos: &Path) -> PathBuf { datos.join("voz") }
-fn programa(datos: &Path) -> Option<PathBuf> { Some(carpeta(datos).join("whisper-cli")).filter(|p| p.is_file()).or_else(|| en_path("whisper-cli")) }
+fn programa(datos: &Path) -> Option<PathBuf> { Some(carpeta(datos).join(PROGRAMA)).filter(|p| p.is_file()).or_else(|| en_path("whisper-cli")) }
 fn parte(f: &Path) -> PathBuf { f.with_extension("parte") }
 
 pub fn estado(datos: &Path) -> Estado {
@@ -46,10 +51,10 @@ pub fn instalar(datos: &Path) -> Result<(), String> {
     std::fs::create_dir_all(&d).map_err(|e| format!("No se pudo preparar la carpeta del dictado: {e}"))?;
     if programa(datos).is_none() {
         #[cfg(target_arch = "x86_64")]
-        if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2")) { return Err("El procesador de este computador es muy antiguo para el dictado que trae NexoADE. Si instalas el paquete whisper.cpp de tu distribución, NexoADE lo usará.".into()); }
-        let suma = PROGRAMA_SUMA.filter(|s| s.len() == 64).ok_or("Esta copia de NexoADE no trae el transcriptor. Instala whisper.cpp desde tu distribución.")?;
-        let p = d.join("whisper-cli");
-        traer(&format!("https://github.com/VichoMatus/NexoADE/releases/download/v{}/nexoade-voz-linux-x86_64", crate::version::ACTUAL), suma, &p)?;
+        if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("bmi2")) { return Err("El procesador de este computador es muy antiguo para el dictado que trae NexoADE. Si instalas whisper.cpp por tu cuenta, NexoADE lo usará.".into()); }
+        let suma = PROGRAMA_SUMA.filter(|s| s.len() == 64).ok_or("Esta copia de NexoADE no trae el transcriptor. Instala whisper.cpp por tu cuenta.")?;
+        let p = d.join(PROGRAMA);
+        traer(&format!("https://github.com/VichoMatus/NexoADE/releases/download/v{}/{PUBLICADO}", crate::version::ACTUAL), suma, &p)?;
         std::fs::write(d.join("LICENCIA.txt"), LICENCIA).map_err(|e| e.to_string())?;
     }
     let m = d.join(MODELO);
@@ -63,7 +68,7 @@ fn traer(url: &str, suma: &str, a: &Path) -> Result<(), String> {
     {
         let mut b = BAJANDO.lock().unwrap();
         if b.is_some() { return Err("El dictado ya se está descargando.".into()); }
-        *b = Some(Command::new("curl").args(["-q", "-fsSL", "--proto", protocolo, "--proto-redir", protocolo, "--connect-timeout", "10", "--speed-limit", "1000", "--speed-time", "30", "-C", "-", "-o"]).arg(&f).arg(url)
+        *b = Some(abrir_programa("curl").args(["-q", "-fsSL", "--proto", protocolo, "--proto-redir", protocolo, "--connect-timeout", "10", "--speed-limit", "1000", "--speed-time", "30", "-C", "-", "-o"]).arg(&f).arg(url)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "Falta curl, que NexoADE usa para descargar.")?);
     }
     let ok = loop {
@@ -74,13 +79,12 @@ fn traer(url: &str, suma: &str, a: &Path) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     };
     // Con el archivo ya completo, pedir «el resto» es un error: lo que decide es la suma.
-    let sale = Command::new("sha256sum").arg(&f).output().map_err(|e| e.to_string())?;
-    if !String::from_utf8_lossy(&sale.stdout).trim_start_matches('\\').starts_with(suma) {
+    if !sistema::suma(&f).is_ok_and(|s| s == suma) {
         if !ok { return Err("La descarga se cortó. Revisa tu conexión e inténtalo de nuevo: sigue desde donde quedó.".into()); }
         let _ = std::fs::remove_file(&f);
         return Err("La descarga llegó dañada, así que no se instaló. Inténtalo de nuevo.".into());
     }
-    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).and_then(|_| std::fs::rename(&f, a)).map_err(|e| format!("No se pudo guardar el dictado: {e}"))
+    sistema::ejecutable(&f).and_then(|_| std::fs::rename(&f, a)).map_err(|e| format!("No se pudo guardar el dictado: {e}"))
 }
 pub fn detener_descarga() { if let Some(mut h) = BAJANDO.lock().unwrap().take() { let _ = h.kill(); let _ = h.wait(); } }
 
@@ -89,7 +93,7 @@ pub fn quitar(datos: &Path) -> Result<(), String> {
     detener_descarga();
     let d = carpeta(datos);
     // Solo lo que NexoADE puso ahí.
-    for f in ["whisper-cli", "whisper-cli.parte", "LICENCIA.txt", MODELO, "ggml-small-q5_1.parte"] { match std::fs::remove_file(d.join(f)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("No se pudo quitar el dictado: {e}")), _ => {} } }
+    for f in [PROGRAMA, "whisper-cli.parte", "LICENCIA.txt", MODELO, "ggml-small-q5_1.parte"] { match std::fs::remove_file(d.join(f)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("No se pudo quitar el dictado: {e}")), _ => {} } }
     let _ = std::fs::remove_dir(d);
     Ok(())
 }
@@ -98,22 +102,89 @@ pub fn grabar(datos: &Path) -> Result<(), String> {
     let mut g = GRABANDO.lock().unwrap();
     if g.is_some() { return Err("Ya se está grabando.".into()); }
     let archivo = carpeta(datos).join("dictado.wav");
-    let hz = HERTZ.to_string();
-    let programas: [(&str, Vec<&str>); 3] = [("pw-record", vec!["--rate", &hz, "--channels", "1", "--format", "s16"]), ("parecord", vec!["--rate", &hz, "--channels=1", "--format=s16le", "--file-format=wav"]), ("arecord", vec!["-q", "-f", "S16_LE", "-r", &hz, "-c", "1"])];
-    let (p, args) = programas.into_iter().find(|(p, _)| en_path(p).is_some()).ok_or("Falta un programa para grabar. NexoADE usa PipeWire, PulseAudio o ALSA.")?;
     // Solo la persona puede leer su voz.
-    use std::os::unix::fs::OpenOptionsExt;
     let _ = std::fs::remove_file(&archivo);
-    std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&archivo).map_err(|e| format!("No se pudo preparar la grabación: {e}"))?;
-    let hijo = Command::new(p).args(args).arg(&archivo).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("No se pudo usar el micrófono: {e}"))?;
-    *g = Some(Grabacion { hijo, archivo, desde: Instant::now() });
+    sistema::privado().create(true).truncate(true).open(&archivo).map_err(|e| format!("No se pudo preparar la grabación: {e}"))?;
+    *g = Some(Grabacion { microfono: Microfono::abrir(&archivo)?, archivo, desde: Instant::now() });
     Ok(())
+}
+
+/// El programa de sonido del sistema, que escribe en el archivo mientras graba.
+#[cfg(not(windows))]
+struct Microfono(Child);
+#[cfg(not(windows))]
+impl Microfono {
+    fn abrir(archivo: &Path) -> Result<Self, String> {
+        let hz = HERTZ.to_string();
+        let programas: [(&str, Vec<&str>); 3] = [("pw-record", vec!["--rate", &hz, "--channels", "1", "--format", "s16"]), ("parecord", vec!["--rate", &hz, "--channels=1", "--format=s16le", "--file-format=wav"]), ("arecord", vec!["-q", "-f", "S16_LE", "-r", &hz, "-c", "1"])];
+        let (p, args) = programas.into_iter().find(|(p, _)| en_path(p).is_some()).ok_or("Falta un programa para grabar. NexoADE usa PipeWire, PulseAudio o ALSA.")?;
+        Command::new(p).args(args).arg(archivo).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(Self).map_err(|e| format!("No se pudo usar el micrófono: {e}"))
+    }
+    fn se_corto(&mut self) -> bool { matches!(self.0.try_wait(), Ok(Some(_))) }
+    fn parar(mut self) {
+        // Con esta señal el programa alcanza a escribir lo que le queda.
+        let _ = Command::new("kill").args(["-INT", &self.0.id().to_string()]).status();
+        let t = Instant::now();
+        while matches!(self.0.try_wait(), Ok(None)) { if t.elapsed() > Duration::from_secs(2) { let _ = self.0.kill(); } std::thread::sleep(Duration::from_millis(20)); }
+    }
+}
+
+/// Windows no trae un programa que grabe: se le pide el sonido directamente.
+#[cfg(windows)]
+struct Microfono { parar: std::sync::Arc<std::sync::atomic::AtomicBool>, hilo: std::thread::JoinHandle<()> }
+#[cfg(windows)]
+impl Microfono {
+    fn abrir(archivo: &Path) -> Result<Self, String> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::Media::Audio::*;
+        let mut f = std::fs::OpenOptions::new().append(true).open(archivo).map_err(|e| e.to_string())?;
+        // El largo se calcula al terminar: aquí solo importa dónde empieza el sonido.
+        f.write_all(b"RIFF....WAVE").and_then(|_| f.write_all(&[0; 24])).and_then(|_| f.write_all(b"data....")).map_err(|e| e.to_string())?;
+        let parar = std::sync::Arc::new(AtomicBool::new(false));
+        let (fin, (avisa, abierto)) = (parar.clone(), std::sync::mpsc::channel());
+        let hilo = std::thread::spawn(move || {
+            let formato = WAVEFORMATEX { wFormatTag: 1, nChannels: 1, nSamplesPerSec: HERTZ as u32, nAvgBytesPerSec: HERTZ as u32 * 2, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
+            let tam = std::mem::size_of::<WAVEHDR>() as u32;
+            // SAFETY: los bloques y sus cabeceras no se mueven ni se liberan hasta cerrar el micrófono, y todo pasa en este hilo.
+            unsafe {
+                let mut m: HWAVEIN = std::mem::zeroed();
+                if waveInOpen(&mut m, u32::MAX, &formato, 0, 0, 0) != 0 { let _ = avisa.send(false); return; }
+                let mut sonido = vec![vec![0u8; HERTZ / 10 * 2]; 8];
+                let mut cabeceras: Vec<Box<WAVEHDR>> = sonido.iter_mut().map(|b| Box::new(WAVEHDR { lpData: b.as_mut_ptr(), dwBufferLength: b.len() as u32, ..Default::default() })).collect();
+                for h in &mut cabeceras { waveInPrepareHeader(m, &mut **h, tam); waveInAddBuffer(m, &mut **h, tam); }
+                let _ = avisa.send(waveInStart(m) == 0);
+                let mut i = 0;
+                // Windows los llena en orden. Al parar entrega el último, aunque esté a medias.
+                let mut guardar = |cabeceras: &mut Vec<Box<WAVEHDR>>, seguir: bool| -> bool {
+                    for _ in 0..8 {
+                        let h = &mut cabeceras[i];
+                        if std::ptr::read_unaligned(std::ptr::addr_of!(h.dwFlags)) & WHDR_DONE == 0 { return true; }
+                        let b = std::slice::from_raw_parts(h.lpData, h.dwBytesRecorded as usize);
+                        if f.write_all(b).is_err() { return false; }
+                        if seguir { h.dwFlags &= !WHDR_DONE; if waveInAddBuffer(m, &mut **h, tam) != 0 { return false; } }
+                        i = (i + 1) % 8;
+                    }
+                    true
+                };
+                while !fin.load(Ordering::SeqCst) { if !guardar(&mut cabeceras, true) { break; } std::thread::sleep(Duration::from_millis(20)); }
+                waveInReset(m);
+                guardar(&mut cabeceras, false);
+                for h in &mut cabeceras { waveInUnprepareHeader(m, &mut **h, tam); }
+                waveInClose(m);
+            }
+        });
+        if abierto.recv() != Ok(true) { parar.store(true, Ordering::SeqCst); let _ = hilo.join(); return Err("No se pudo usar el micrófono. Revisa que esté conectado y que Windows deje usarlo, en Configuración, Privacidad, Micrófono.".into()); }
+        Ok(Self { parar, hilo })
+    }
+    fn se_corto(&mut self) -> bool { self.hilo.is_finished() }
+    fn parar(self) { self.parar.store(true, std::sync::atomic::Ordering::SeqCst); let _ = self.hilo.join(); }
 }
 
 pub fn nivel() -> Result<Nivel, String> {
     let mut g = GRABANDO.lock().unwrap();
     let Some(x) = g.as_mut() else { return Err("No se está grabando.".into()) };
-    if let Ok(Some(_)) = x.hijo.try_wait() { let x = g.take().unwrap(); let _ = std::fs::remove_file(x.archivo); return Err("No se pudo usar el micrófono. Revisa que esté conectado y elegido en el sonido del sistema.".into()); }
+    if x.microfono.se_corto() { let x = g.take().unwrap(); let _ = std::fs::remove_file(x.archivo); return Err("No se pudo usar el micrófono. Revisa que esté conectado y elegido en el sonido del sistema.".into()); }
     let ultimo = cola(&x.archivo, HERTZ / 5);
     Ok(Nivel { segundos: x.desde.elapsed().as_secs_f32(), volumen: fuerza(&ultimo), oye: !ultimo.is_empty() })
 }
@@ -134,11 +205,8 @@ fn fuerza(m: &[f32]) -> f32 { if m.is_empty() { 0.0 } else { (m.iter().map(|x| x
 
 pub fn cancelar() { if let Some(g) = GRABANDO.lock().unwrap().take() { cerrar(g); } }
 /// Termina la grabación y devuelve su contenido. El archivo se borra siempre.
-fn cerrar(mut g: Grabacion) -> Vec<u8> {
-    // Con esta señal el programa alcanza a escribir lo que le queda.
-    let _ = Command::new("kill").args(["-INT", &g.hijo.id().to_string()]).status();
-    let t = Instant::now();
-    while matches!(g.hijo.try_wait(), Ok(None)) { if t.elapsed() > Duration::from_secs(2) { let _ = g.hijo.kill(); } std::thread::sleep(Duration::from_millis(20)); }
+fn cerrar(g: Grabacion) -> Vec<u8> {
+    g.microfono.parar();
     let b = std::fs::read(&g.archivo).unwrap_or_default();
     let _ = std::fs::remove_file(&g.archivo);
     b
@@ -174,8 +242,7 @@ pub fn terminar(datos: &Path, idioma: &str, proyecto: &str) -> Result<String, St
     let f = g.archivo.clone();
     let Some(wav) = preparar(&cerrar(g)) else { return Err("No se oyó nada. Revisa que el micrófono correcto esté elegido en el sonido del sistema y que no esté silenciado.".into()) };
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let r = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&f).and_then(|mut x| x.write_all(&wav)).map_err(|e| e.to_string()).and_then(|_| transcribir(datos, &f, idioma, proyecto));
+    let r = sistema::privado().create(true).truncate(true).open(&f).and_then(|mut x| x.write_all(&wav)).map_err(|e| e.to_string()).and_then(|_| transcribir(datos, &f, idioma, proyecto));
     let _ = std::fs::remove_file(&f);
     match r? { t if t.is_empty() => Err("No se entendió lo que dijiste. Prueba más cerca del micrófono.".into()), t => Ok(t) }
 }
@@ -184,6 +251,7 @@ fn transcribir(datos: &Path, wav: &Path, idioma: &str, proyecto: &str) -> Result
     let idioma = if ["es", "en", "pt", "auto"].contains(&idioma) { idioma } else { "es" };
     let hilos = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(2, 8)).to_string();
     let mut c = Command::new(p);
+    #[cfg(windows)] c.aparte();
     c.arg("-m").arg(carpeta(datos).join(MODELO)).arg("-f").arg(wav).args(["-l", idioma, "-t", &hilos, "-np", "-nt", "-sns"]);
     if idioma == "es" { c.args(["--prompt", &format!("Conversación sobre programación en NexoADE. Proyecto {proyecto}. El Director, el Senior y el Revisor. Haz un commit, abre un PR, revisa el backend, el frontend, la API y el README.")]); }
     let o = c.stdin(Stdio::null()).output().map_err(|e| format!("No se pudo transcribir: {e}"))?;
@@ -221,7 +289,8 @@ mod pruebas {
         let a = d.join("whisper-cli");
         assert!(traer(&url, &"0".repeat(64), &a).unwrap_err().contains("dañada") && !a.exists() && !parte(&a).exists());
         traer(&url, "b221d9dbb083a7f33428d7c2a3c3198ae925614d70210e28716ccaa7cd4ddb79", &a).unwrap();
-        assert_eq!((std::fs::read(&a).unwrap(), a.metadata().unwrap().permissions().mode() & 0o777), (b"hola".to_vec(), 0o755));
+        assert_eq!(std::fs::read(&a).unwrap(), b"hola");
+        #[cfg(unix)] assert_eq!(std::os::unix::fs::PermissionsExt::mode(&a.metadata().unwrap().permissions()) & 0o777, 0o755);
         std::fs::remove_dir_all(d).unwrap();
     }
 }

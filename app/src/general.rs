@@ -3,15 +3,20 @@
 use crate::lanzar::final_de;
 use crate::motor::Control;
 use crate::prueba::{rutas, ultimo};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use crate::sistema::{self, Aparte};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Carpeta vacía donde queda el Director: aquí no hay un proyecto que leer.
 pub fn carpeta(datos: &Path) -> PathBuf { datos.join("general") }
 
+/// Cómo se ejecuta lo que propone el Director.
+pub const COMO_CORRE: &str = if cfg!(windows) { "Corre con `cmd.exe` en su carpeta personal, con sus permisos, y nadie puede responder preguntas: usa opciones como `/y`. Cada línea parte solo si la anterior terminó bien. Si necesita ser administrador, no lo pongas en «orden»: explica qué debe hacer ella. Para abrir un programa que queda abierto usa `start \"\"`." }
+    else { "Corre con `sh` en su carpeta personal, con sus permisos, y nadie puede responder preguntas: usa opciones como `-y` o `--no-pager`. Si necesita ser administrador, usa `pkexec`, que muestra una ventana para la clave; `sudo` no funciona. Para abrir un programa que queda abierto usa `setsid -f`." };
+
 /// Lo que ayuda a no proponer comandos de otro sistema.
 pub fn sistema() -> String {
+    if cfg!(windows) { return "Sistema: Windows. Los comandos corren con cmd.exe, no con bash ni PowerShell: usa `dir`, `type`, `%USERPROFILE%` y rutas de Windows. Si algo solo se puede hacer con PowerShell, escribe `powershell -NoProfile -Command \"...\"`. Ningún comando corre como administrador".into(); }
     let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let nombre = os.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_string();
     let de = |k: &str| std::env::var(k).unwrap_or_else(|_| "desconocido".into());
@@ -30,7 +35,7 @@ pub fn bloques(texto: &str) -> Vec<String> {
         match &mut dentro {
             Some(_) if l.trim_end_matches([' ', '\t']) == "```" => if let Some((true, b)) = dentro.take() { v.push(b.join("\n").trim_end().to_string()) },
             Some((_, b)) => b.push(l),
-            None => if let Some(x) = l.strip_prefix("```") { dentro = Some((matches!(x.trim().to_lowercase().as_str(), "bash" | "sh" | "shell" | "zsh"), vec![])) },
+            None => if let Some(x) = l.strip_prefix("```") { dentro = Some((matches!(x.trim().to_lowercase().as_str(), "bash" | "sh" | "shell" | "zsh" | "cmd" | "bat" | "batch"), vec![])) },
         }
     }
     v.retain(|b| !b.is_empty());
@@ -41,12 +46,12 @@ pub fn bloques(texto: &str) -> Vec<String> {
 pub fn correr(orden: &str, casa: &Path, registro: &Path, control: &Control) -> Result<(Option<i32>, String), String> {
     // A un archivo y no a una tubería: un programa que quede abierto la mantendría ocupada.
     let f = std::fs::File::create(registro).map_err(|e| e.to_string())?;
-    let mut c = Command::new("sh");
-    c.args(["-c", orden]).current_dir(casa).env("NO_COLOR", "1").env("PAGER", "cat").env("SYSTEMD_PAGER", "cat").process_group(0).stdin(Stdio::null()).stderr(f.try_clone().map_err(|e| e.to_string())?).stdout(f);
+    let mut c = sistema::orden(orden);
+    c.current_dir(casa).env("NO_COLOR", "1").env("PAGER", "cat").env("SYSTEMD_PAGER", "cat").aparte().stdin(Stdio::null()).stderr(f.try_clone().map_err(|e| e.to_string())?).stdout(f);
     if let Ok(p) = std::env::join_paths(rutas(casa)) { c.env("PATH", p); }
     let h = control.registrar(c.spawn().map_err(|e| format!("No se pudo ejecutar el comando: {e}"))?);
     let codigo = loop {
-        match h.lock().unwrap().try_wait() { Ok(None) => {} Ok(Some(e)) => break e.code().or(e.signal().map(|s| 128 + s)), Err(_) => break None }
+        match h.lock().unwrap().try_wait() { Ok(None) => {} Ok(Some(e)) => break sistema::codigo(e), Err(_) => break None }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     let salida = ultimo(&final_de(registro));
@@ -58,6 +63,21 @@ pub fn correr(orden: &str, casa: &Path, registro: &Path, control: &Control) -> R
 mod pruebas {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn corre_y_se_puede_detener_en_windows() {
+        let d = std::env::temp_dir().join(format!("nexoade-general-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let r = d.join("registro");
+        let (codigo, salida) = correr("cd\necho ñandú\nexit 3", &d, &r, &Control::default()).unwrap();
+        assert!(codigo == Some(3) && salida.contains("nexoade-general-") && salida.contains("ñandú"), "{codigo:?} {salida}");
+        let (control, t) = (Control::default(), std::time::Instant::now());
+        std::thread::scope(|s| { s.spawn(|| { std::thread::sleep(std::time::Duration::from_millis(500)); control.cancelar(); }); correr("ping -n 60 127.0.0.1", &d, &r, &control).unwrap(); });
+        assert!(t.elapsed().as_secs() < 10);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn corre_y_se_puede_detener() {
         let d = std::env::temp_dir().join(format!("nexoade-general-{}", std::process::id()));

@@ -1,18 +1,30 @@
 //! Avisa de versiones nuevas e instala la que la persona acepte.
+use crate::sistema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub const ACTUAL: &str = env!("CARGO_PKG_VERSION");
-const PROGRAMA: &str = "nexoade-linux-x86_64";
+const PROGRAMA: &str = if cfg!(windows) { "nexoade-windows-x86_64.exe" } else { "nexoade-linux-x86_64" };
+/// La anterior. Windows no deja borrar un programa abierto, pero sí cambiarle el nombre: se borra al abrir la nueva.
+#[cfg(windows)]
+const VIEJA: &str = ".nexoade-vieja.exe";
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Version { pub version: String, pub notas: String, #[serde(default, skip_serializing)] sha256: String }
+pub struct Version { pub version: String, pub notas: String, #[serde(default, skip_serializing)] #[cfg_attr(windows, serde(rename(deserialize = "sha256_windows")))] sha256: String }
 
 /// La ruta se guarda al abrir: después de reemplazar el programa, el sistema ya no la informa bien.
 static RUTA: OnceLock<PathBuf> = OnceLock::new();
-pub fn iniciar() { if let Ok(p) = std::env::current_exe() { let _ = RUTA.set(p); } }
+pub fn iniciar() {
+    #[cfg(windows)]
+    {
+        // La versión anterior la abre antes de terminar de cerrarse.
+        if let Some(p) = std::env::var("NEXOADE_ESPERA").ok().and_then(|p| p.parse().ok()) { sistema::esperar(p, 15_000); std::env::remove_var("NEXOADE_ESPERA"); }
+        if let Ok(p) = std::env::current_exe() { let _ = std::fs::remove_file(p.with_file_name(VIEJA)); }
+    }
+    if let Ok(p) = std::env::current_exe() { let _ = RUTA.set(p); }
+}
 
 /// Las actualizaciones solo reemplazan el programa, así que el ícono del menú se renueva al abrir. Si no está, no se crea.
 pub fn renovar_icono(datos: &Path) {
@@ -28,7 +40,7 @@ fn sitio() -> String {
 
 fn bajar(url: &str, a: &Path, limite: &str) -> Result<(), String> {
     let protocolo = if cfg!(any(test, debug_assertions)) { "=http,https" } else { "=https" };
-    let ok = Command::new("curl").args(["-q", "-fsSL", "--proto", protocolo, "--proto-redir", protocolo, "--connect-timeout", "8", "-m", limite, "-o"]).arg(a).arg(url)
+    let ok = sistema::programa("curl").args(["-q", "-fsSL", "--proto", protocolo, "--proto-redir", protocolo, "--connect-timeout", "8", "-m", limite, "-o"]).arg(a).arg(url)
         .stdin(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     if ok { Ok(()) } else { Err("No se pudo consultar GitHub. Revisa tu conexión e inténtalo de nuevo.".into()) }
 }
@@ -48,7 +60,7 @@ fn ultima(sitio: &str) -> Result<Version, String> {
 }
 
 /// La última versión publicada, solo si es más nueva que esta.
-pub fn buscar() -> Result<Option<Version>, String> { ultima(&sitio()).map(|v| (numeros(&v.version) > numeros(ACTUAL)).then_some(v)) }
+pub fn buscar() -> Result<Option<Version>, String> { ultima(&sitio()).map(|v| (numeros(&v.version) > numeros(ACTUAL) && (!cfg!(windows) || !v.sha256.is_empty())).then_some(v)) }
 
 /// Descarga la última versión, la comprueba y reemplaza el programa.
 pub fn instalar() -> Result<PathBuf, String> {
@@ -59,18 +71,24 @@ pub fn instalar() -> Result<PathBuf, String> {
 }
 
 fn reemplazar(sitio: &str, v: &Version, ruta: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     // En la misma carpeta, para que el cambio final sea un solo paso y nunca quede un programa a medias.
-    let nueva = ruta.with_file_name(".nexoade-nueva");
+    let nueva = ruta.with_file_name(if cfg!(windows) { ".nexoade-nueva.exe" } else { ".nexoade-nueva" });
     std::fs::File::create(&nueva).map_err(|_| format!("NexoADE no puede escribir en {}. Actualízala como la instalaste.", ruta.parent().unwrap_or(ruta).display()))?;
     let r = (|| {
         bajar(&format!("{sitio}/download/v{}/{PROGRAMA}", v.version), &nueva, "600")?;
-        let suma = Command::new("sha256sum").arg(&nueva).output().map_err(|e| e.to_string())?;
-        if v.sha256.len() != 64 || !String::from_utf8_lossy(&suma.stdout).trim_start_matches('\\').starts_with(&v.sha256) { return Err("La descarga llegó dañada, así que no se instaló. Inténtalo de nuevo.".to_string()); }
-        std::fs::set_permissions(&nueva, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        if !sistema::suma(&nueva).is_ok_and(|s| s == v.sha256) { return Err("La descarga llegó dañada, así que no se instaló. Inténtalo de nuevo.".to_string()); }
+        sistema::ejecutable(&nueva).map_err(|e| e.to_string())?;
         // Si no abre en este sistema, es mejor quedarse con la versión que funciona.
         let dice = Command::new(&nueva).arg("--version").output().map_err(|e| e.to_string())?;
         if String::from_utf8_lossy(&dice.stdout).trim() != format!("NexoADE {}", v.version) { return Err("La versión nueva no funciona en este sistema, así que se mantuvo la actual.".into()); }
+        #[cfg(windows)]
+        {
+            let vieja = ruta.with_file_name(VIEJA);
+            let _ = std::fs::remove_file(&vieja);
+            std::fs::rename(ruta, &vieja).map_err(|e| format!("No se pudo reemplazar el programa: {e}"))?;
+            return std::fs::rename(&nueva, ruta).map_err(|e| { let _ = std::fs::rename(&vieja, ruta); format!("No se pudo reemplazar el programa: {e}") });
+        }
+        #[cfg(not(windows))]
         std::fs::rename(&nueva, ruta).map_err(|e| format!("No se pudo reemplazar el programa: {e}"))
     })();
     if r.is_err() { let _ = std::fs::remove_file(&nueva); }
@@ -79,9 +97,16 @@ fn reemplazar(sitio: &str, v: &Version, ruta: &Path) -> Result<(), String> {
 
 /// Abre la versión instalada cuando esta ya se cerró.
 pub fn reabrir(ruta: &Path) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    Command::new("sh").args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$0\""]).arg(ruta).arg(std::process::id().to_string())
-        .process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Se actualizó, pero no se pudo reabrir: {e}"))
+    use sistema::Aparte;
+    #[cfg(windows)]
+    let mut c = Command::new(ruta);
+    #[cfg(windows)]
+    c.env("NEXOADE_ESPERA", std::process::id().to_string());
+    #[cfg(not(windows))]
+    let mut c = Command::new("sh");
+    #[cfg(not(windows))]
+    c.args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$0\""]).arg(ruta).arg(std::process::id().to_string());
+    c.aparte().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("Se actualizó, pero no se pudo reabrir: {e}"))
 }
 
 /// Notas de la versión instalada.
@@ -94,7 +119,6 @@ pub fn novedades() -> Version {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn compara_versiones_y_tiene_novedades() {
@@ -125,6 +149,7 @@ mod pruebas {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn solo_reemplaza_si_la_descarga_es_correcta() {
         let d = std::env::temp_dir().join(format!("nexoade-ver-{}", std::process::id()));
@@ -132,6 +157,7 @@ mod pruebas {
         std::fs::create_dir_all(d.join("download/v9.0.0")).unwrap();
         let ruta = d.join("nexoade");
         std::fs::write(&ruta, "vieja").unwrap();
+        use std::os::unix::fs::PermissionsExt;
         // El servidor es un puerto local que entrega siempre lo que haya en el archivo.
         let origen = d.join("origen");
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

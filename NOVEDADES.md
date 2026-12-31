@@ -2,6 +2,11 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.20.0
+
+- **NexoADE para Windows, primera versión:** un `.exe` que se abre sin instalar y se actualiza con el mismo botón. Funciona con Claude, Codex y modelos abiertos, con la terminal, el dictado, «Probar», GitHub y el chat general. Todavía no están Antigravity, opencode, Copilot, la comprobación automática ni las fotos.
+- **Menos programas necesarios en Linux:** ya no hace falta `sha256sum` para actualizar ni para instalar el dictado.
+
 ## 0.19.2
 
 - **Siempre ves qué está abierto:** si abriste tu app o un servidor desde un chat, encima del mensaje aparece su dirección o su comando, con un botón «Cerrar». Antes se perdía al seguir conversando.

@@ -1,8 +1,10 @@
 //! El sonido y la notificación con que NexoADE avisa que el equipo terminó.
 //! El sonido se calcula aquí y lo reproduce el programa de audio del sistema: el motor web no siempre trae con qué hacerlo.
+#[cfg(not(windows))]
 use crate::motor::en_path;
 use std::f64::consts::TAU;
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 const MUESTRAS: u32 = 44_100;
@@ -43,14 +45,47 @@ pub fn sonar(datos: &Path, atencion: bool) -> Result<(), String> {
     let onda = if atencion { sonido(&ATENCION) } else { sonido(&LISTO) };
     // Se rehace si una versión nueva cambió el sonido.
     if std::fs::read(&f).ok().as_deref() != Some(&onda) { std::fs::write(&f, onda).map_err(|e| format!("No se pudo preparar el sonido: {e}"))?; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC};
+        let ruta: Vec<u16> = f.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: el texto termina en cero y vive hasta que vuelve la llamada.
+        if unsafe { PlaySoundW(ruta.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_NODEFAULT | SND_SYNC) } != 0 { return Ok(()); }
+        return Err("Windows no pudo reproducir el sonido.".into());
+    }
+    #[cfg(not(windows))]
+    {
     let programas = ["pw-play", "paplay", "aplay"].into_iter().filter(|p| en_path(p).is_some());
     for p in programas {
         if Command::new(p).arg(&f).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) { return Ok(()); }
     }
     Err("No se pudo reproducir el sonido. NexoADE usa PipeWire, PulseAudio o ALSA.".into())
+    }
 }
 
 /// Muestra una notificación y espera. Devuelve si la persona la tocó.
+#[cfg(windows)]
+pub fn notificar(titulo: &str, texto: &str) -> Result<bool, String> {
+    use windows::{core::HSTRING, Data::Xml::Dom::XmlDocument, Foundation::TypedEventHandler, UI::Notifications::{ToastNotification, ToastNotificationManager}};
+    const QUIEN: &str = "dev.nexoade.escritorio";
+    // Sin registrar su nombre, Windows no muestra avisos de un programa que no pasó por un instalador.
+    let _ = crate::sistema::programa("reg").args(["add", &format!(r"HKCU\Software\Classes\AppUserModelId\{QUIEN}"), "/v", "DisplayName", "/d", "NexoADE", "/f"]).output();
+    let limpio = |t: &str| t.chars().filter(|c| !c.is_control() || *c == '\n').collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mostrar = || -> windows::core::Result<bool> {
+        let x = XmlDocument::new()?;
+        x.LoadXml(&HSTRING::from(format!("<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>", limpio(titulo), limpio(texto))))?;
+        let t = ToastNotification::CreateToastNotification(&x)?;
+        let (envia, llega) = std::sync::mpsc::channel();
+        let otro = envia.clone();
+        t.Activated(&TypedEventHandler::new(move |_, _| { let _ = envia.send(true); Ok(()) }))?;
+        t.Dismissed(&TypedEventHandler::new(move |_, _| { let _ = otro.send(false); Ok(()) }))?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(QUIEN))?.Show(&t)?;
+        Ok(llega.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or(false))
+    };
+    mostrar().map_err(|_| "Windows no pudo mostrar la notificación. Revisa que estén activadas en su configuración.".into())
+}
+#[cfg(not(windows))]
 pub fn notificar(titulo: &str, texto: &str) -> Result<bool, String> {
     if en_path("notify-send").is_none() { return Err("Falta notify-send, que viene en el paquete libnotify.".into()); }
     let texto = texto.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");

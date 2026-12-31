@@ -1,12 +1,12 @@
 //! Cuánto se usa cada modelo: los tokens que informan los programas y lo que queda de cada cuenta.
 //! Todo se guarda en este equipo.
 use crate::motor::{consultar, matar};
+use crate::sistema::{programa, Aparte};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -120,7 +120,7 @@ fn de_agy(v: &Value) -> Vec<Limite> {
 
 /// Codex solo informa sus límites por el protocolo que usan los editores. Consultarlos no gasta.
 fn preguntar_codex() -> Result<Value, String> {
-    let mut h = Command::new("codex").arg("app-server").process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("No se pudo abrir Codex: {e}"))?;
+    let mut h = programa("codex").arg("app-server").aparte().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("No se pudo abrir Codex: {e}"))?;
     let (mut entrada, salida) = (h.stdin.take().unwrap(), h.stdout.take().unwrap());
     let h = Mutex::new(h);
     let (tx, rx) = mpsc::channel();

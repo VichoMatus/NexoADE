@@ -1,11 +1,12 @@
 //! Ejecuta un agente con el programa que corresponda: Claude Code, Codex o Antigravity. opencode y Copilot están en `otros`; los modelos abiertos, en `abierto`.
 //! Quien solo revisa no puede escribir: Claude no recibe esas herramientas, Codex usa su sandbox y Gemini corre dentro de bubblewrap.
 use crate::nucleo::{Rol, Tipo};
+use crate::sistema::{self, programa, Aparte};
+pub use crate::sistema::en_path;
 use crate::uso::{self, Uso};
 use serde::Serialize;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,7 +35,7 @@ pub struct Control { cancelado: AtomicBool, hijos: Mutex<Vec<Arc<Mutex<Child>>>>
 pub fn matar(h: &Mutex<Child>) {
     let mut h = h.lock().unwrap();
     if let Ok(None) = h.try_wait() {
-        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", h.id())]).status();
+        sistema::matar_grupo(h.id());
         let _ = h.kill();
     }
 }
@@ -164,7 +165,7 @@ fn sin_json(t: &str, pide: &[&str]) -> String {
 
 /// Corre un programa que emite una línea JSON por evento. Devuelve lo que escribió en stderr.
 pub fn eventos(mut c: Command, nombre: &str, entrada: String, control: &Control, mut linea: impl FnMut(Value)) -> Result<String, String> {
-    let mut hijo = c.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo abrir {nombre}: {e}"))?;
+    let mut hijo = c.aparte().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo abrir {nombre}: {e}"))?;
     let mut stdin = hijo.stdin.take().unwrap();
     let salida = hijo.stdout.take().unwrap();
     let mut errores = hijo.stderr.take().unwrap();
@@ -188,7 +189,10 @@ pub fn sin_respuesta(nombre: &str, err: &str) -> String {
     if err.is_empty() { format!("{nombre} terminó sin responder.") } else { fin.into_iter().rev().collect::<Vec<_>>().join("\n") }
 }
 
-pub fn relativa(ruta: &str, dir: &Path) -> String { ruta.strip_prefix(&format!("{}/", dir.display())).unwrap_or(ruta).to_string() }
+pub fn relativa(ruta: &str, dir: &Path) -> String {
+    if cfg!(windows) { let (r, d) = (sistema::texto(Path::new(ruta)), sistema::texto(dir) + "/"); return if r.get(..d.len()).is_some_and(|x| x.eq_ignore_ascii_case(&d)) { r[d.len()..].into() } else { r }; }
+    ruta.strip_prefix(&format!("{}/", dir.display())).unwrap_or(ruta).to_string()
+}
 pub fn presentar(rol: &Rol) -> String { format!("Tu rol en el equipo es {}. {}", rol.nombre, rol.instrucciones) }
 pub fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_and(|v| v.is_object()) }
 
@@ -197,7 +201,7 @@ pub fn es_json(t: &str) -> bool { serde_json::from_str::<Value>(t.trim()).is_ok_
 fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     // Sin Bash ni red: los roles solo leen, y el editor solo escribe dentro del worktree. El Consultor es al revés: tiene red, pero ningún archivo.
     let (herramientas, modo) = match p.rol.tipo { t if t.edita() => ("Read,Glob,Grep,Edit,Write", "acceptEdits"), Tipo::Consultor => ("WebSearch,WebFetch", "dontAsk"), _ => ("Read,Glob,Grep", "dontAsk") };
-    let mut c = Command::new("claude");
+    let mut c = programa("claude");
     c.current_dir(p.dir)
         .args(["--print", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--permission-prompts", "none"])
         .args(["--tools", herramientas, "--permission-mode", modo, "--model", &p.rol.modelo])
@@ -207,7 +211,7 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     if let Some(e) = &p.rol.esfuerzo { c.args(["--effort", e]); }
     for d in &p.extra { c.arg("--add-dir").arg(d); }
     // Agregar una carpeta también permitiría editarla.
-    if p.rol.tipo.edita() && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| format!("Edit(/{}/**)", d.display()))); }
+    if p.rol.tipo.edita() && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| regla_de(d))); }
     if let Some(e) = &p.esquema { c.args(["--json-schema", &e.to_string()]); }
     if let Some(s) = &p.reanudar { c.args(["--resume", s]); }
     // Si NexoADE se abre desde Claude Code, el agente no debe creerse parte de esa sesión.
@@ -223,6 +227,9 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     })?;
     fin_claude(resultado, &err)
 }
+
+/// Claude Code escribe las rutas de Windows como `/c/Users`.
+fn regla_de(d: &Path) -> String { let t = sistema::texto(d); match t.split_once(':') { Some((u, r)) if cfg!(windows) => format!("Edit(//{}{r}/**)", u.to_lowercase()), _ => format!("Edit(/{t}/**)") } }
 
 fn fin_claude(resultado: Option<Value>, err: &str) -> Result<Respuesta, String> {
     let v = resultado.ok_or_else(|| sin_respuesta("Claude Code", err))?;
@@ -261,13 +268,15 @@ fn unico() -> String { format!("nexoade-{}-{}", std::process::id(), N.fetch_add(
 
 fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respuesta, String> {
     let sandbox = if p.rol.tipo.edita() { "workspace-write" } else { "read-only" };
-    let mut c = Command::new("codex");
+    let mut c = programa("codex");
     c.current_dir(p.dir).arg("exec");
     if p.reanudar.is_some() { c.arg("resume"); }
     for i in &p.imagenes { c.arg("--image").arg(i); }
     // Sin la configuración personal, para que no sume servidores MCP ni permisos que NexoADE no controla.
     c.args(["--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-m", &p.rol.modelo])
         .args(["-c", &format!("sandbox_mode=\"{sandbox}\""), "-c", "approval_policy=\"never\""]);
+    // Sin elegirla, en Windows no tendría con qué limitar a quien edita. Esta no pide permisos de administrador.
+    if cfg!(windows) { c.args(["-c", "windows.sandbox=\"unelevated\""]); }
     if p.rol.tipo == Tipo::Consultor {
         // Su sandbox de lectura deja ver todo el disco, así que se le quita cuanto no sea buscar.
         c.args(["-c", "web_search=\"live\"", "-c", "project_doc_max_bytes=0"]);
@@ -351,12 +360,10 @@ impl Drop for Llavero {
     fn drop(&mut self) { let _ = self.proceso.kill(); let _ = self.proceso.wait(); let _ = std::fs::remove_dir_all(&self.dir); }
 }
 
-pub fn en_path(programa: &str) -> Option<PathBuf> { std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(programa)).find(|p| p.is_file()) }
-
 /// El sistema y las carpetas extra, sin tu carpeta personal. Falta agregar el programa y, al final, el proyecto.
 pub fn caja_base(p: &Pedido) -> Result<Command, String> {
     if en_path("bwrap").is_none() { return Err("Falta el programa bwrap, que NexoADE usa para limitar lo que este modelo puede tocar.".into()); }
-    let casa = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?);
+    let casa = sistema::casa().ok_or("No se encontró tu carpeta personal.")?;
     if casa.starts_with(p.dir) { return Err("Este modelo no puede trabajar sobre tu carpeta personal completa. Abre la carpeta del proyecto.".into()); }
     let mut c = Command::new("bwrap");
     c.args(["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--new-session", "--ro-bind", "/usr", "/usr"]);
@@ -372,7 +379,7 @@ pub fn caja_base(p: &Pedido) -> Result<Command, String> {
 /// `agy` puede escribir y usar la terminal aunque se le pida solo leer, así que el límite lo pone el sistema.
 fn caja(p: &Pedido, llavero: &Llavero) -> Result<Command, String> {
     let agy = en_path("agy").and_then(|a| a.canonicalize().ok()).ok_or("No se encontró Antigravity CLI (agy).")?;
-    let config = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?).join(".gemini");
+    let config = sistema::casa().ok_or("No se encontró tu carpeta personal.")?.join(".gemini");
     let mut c = caja_base(p)?;
     c.arg("--ro-bind").arg(&agy).arg("/run/agy");
     c.arg("--bind").arg(&config).arg(&config);
@@ -447,6 +454,7 @@ pub fn catalogo(parte: &str) -> Vec<Proveedor> {
         let (modelos, falta) = match r { _ if !instalado => (vec![], Some(format!("No se encontró el programa {programa} en este equipo."))), Ok(m) => (m, None), Err(e) => (vec![], Some(e)) };
         vec![Proveedor { id: parte.into(), nombre: nombre.into(), url: None, propio: false, /* Si falta otra cosa, entrar de nuevo no lo arregla. */ entrar: (instalado && falta.as_ref().is_some_and(|f| !f.starts_with("Falta "))).then_some(entrar), modelos, falta, instalado }]
     };
+    if !sistema::CON_CAJA { if let Some(n) = [("gemini", "Antigravity"), ("opencode", "opencode"), ("copilot", "GitHub Copilot")].iter().find(|x| x.0 == parte) { return vec![Proveedor { id: parte.into(), nombre: n.1.into(), url: None, propio: false, entrar: None, modelos: vec![], falta: Some(sistema::SIN_CAJA.into()), instalado: false }]; } }
     let sesion = |_| "No tiene una sesión iniciada.".to_string();
     match parte {
         "claude" => armar("Claude", "claude", "claude auth login", consultar("claude", &["auth", "status"]).map_err(sesion).map(|_| modelos_claude())),
@@ -465,7 +473,7 @@ fn falta_caja() -> Result<(), String> { if en_path("bwrap").is_some() { Ok(()) }
 
 pub fn consultar(programa: &str, args: &[&str]) -> Result<String, String> {
     if en_path(programa).is_none() { return Err(format!("{programa} no está instalado.")); }
-    let mut h = Command::new(programa).args(args).process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut h = sistema::programa(programa).args(args).aparte().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let mut salida = h.stdout.take().unwrap();
     let lector = std::thread::spawn(move || { let mut s = String::new(); let _ = salida.read_to_string(&mut s); s });
     let h = Mutex::new(h);

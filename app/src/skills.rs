@@ -27,7 +27,7 @@ fn json(ruta: PathBuf) -> Value { std::fs::read(ruta).ok().and_then(|b| serde_js
 /// Las del proyecto primero: si un nombre se repite, gana la más cercana.
 pub fn buscar(casa: &Path, proyecto: &Path, elegidas: &BTreeMap<String, Uso>) -> Vec<Skill> {
     let mut v: Vec<Skill> = vec![];
-    let real = proyecto.canonicalize().unwrap_or_else(|_| proyecto.into());
+    let real = crate::sistema::real(proyecto).unwrap_or_else(|_| proyecto.into());
     // Un proyecto ajeno no debe poder apuntar a archivos fuera de su carpeta.
     if real != casa { for d in [".claude", ".agents", ".codex", ".gemini"] { juntar(&real.join(d).join("skills"), "Este proyecto", Some(&real), 3, &mut v); } }
     for (d, origen) in [(".claude", "Claude Code"), (".agents", "Compartidas"), (".codex", "Codex"), (".gemini", "Gemini"), (".gemini/config", "Antigravity")] { juntar(&casa.join(d).join("skills"), origen, None, 3, &mut v); }
@@ -80,7 +80,7 @@ fn juntar(d: &Path, origen: &str, limite: Option<&Path>, fondo: usize, v: &mut V
     v.push(Skill { descripcion: dato(cabeza, "description").unwrap_or_default(), nombre, origen: origen.into(), del_proyecto, uso, ruta });
 }
 
-fn dentro(ruta: &Path, limite: &Path) -> bool { matches!((ruta.canonicalize(), limite.canonicalize()), (Ok(r), Ok(l)) if r.starts_with(&l)) }
+fn dentro(ruta: &Path, limite: &Path) -> bool { matches!((crate::sistema::real(ruta), crate::sistema::real(limite)), (Ok(r), Ok(l)) if r.starts_with(&l)) }
 fn leer(ruta: &Path) -> Option<String> {
     if std::fs::metadata(ruta).ok()?.len() > 1_000_000 { return None; }
     Some(std::fs::read_to_string(ruta).ok()?.replace("\r\n", "\n"))

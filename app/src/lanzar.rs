@@ -1,10 +1,10 @@
 //! «Probar»: abre la app del proyecto en la sesión de la persona, desde la copia del equipo, y revisa cómo se cierra.
 //! No va en una caja: solo se abre cuando ella lo pide, igual que si escribiera el comando en su terminal.
 use crate::prueba::{rutas, ultimo};
+use crate::sistema::{self, Aparte};
 use std::collections::BTreeMap;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,22 +28,23 @@ pub fn en_curso(id: &str) -> Option<String> {
 
 impl Abiertas {
     pub fn tiene(&self, id: &str) -> bool { self.0.lock().unwrap().contains_key(id) }
-    pub fn cerrar(&self, id: &str) { if let Some((g, d)) = self.0.lock().unwrap().get(id) { d.store(true, Ordering::SeqCst); senal("-TERM", &format!("-{g}")); } }
-    pub fn cerrar_todas(&self) { for (g, _) in self.0.lock().unwrap().values() { senal("-TERM", &format!("-{g}")); } }
+    pub fn cerrar(&self, id: &str) { if let Some((g, d)) = self.0.lock().unwrap().get(id) { d.store(true, Ordering::SeqCst); sistema::terminar_grupo(*g); } }
+    pub fn cerrar_todas(&self) { for (g, _) in self.0.lock().unwrap().values() { sistema::terminar_grupo(*g); } }
 
     /// Abre la app y espera a que se cierre.
     pub fn abrir(&self, id: &str, marca: &str, orden: &str, dir: &Path, registro: &Path, navegar: &dyn Fn(&str)) -> Result<Fin, String> {
-        let casa = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?);
+        let casa = sistema::casa().ok_or("No se encontró tu carpeta personal.")?;
         // A un archivo y no a una tubería: un proceso huérfano la dejaría abierta para siempre.
         let f = std::fs::File::create(registro).map_err(|e| e.to_string())?;
         let detenida = Arc::new(AtomicBool::new(false));
         let mut h = {
             let mut a = self.0.lock().unwrap();
             if a.contains_key(id) { return Err("La app ya está abierta.".into()); }
-            let mut c = Command::new("sh");
-            c.args(["-c", orden]).current_dir(dir).env(MARCA, marca).env("NO_COLOR", "1").process_group(0).stdin(Stdio::null()).stderr(f.try_clone().map_err(|e| e.to_string())?).stdout(f);
+            let mut c = sistema::orden(orden);
+            c.current_dir(dir).env(MARCA, marca).env("NO_COLOR", "1").aparte().stdin(Stdio::null()).stderr(f.try_clone().map_err(|e| e.to_string())?).stdout(f);
             if let Ok(p) = std::env::join_paths(rutas(&casa)) { c.env("PATH", p); }
             let h = c.spawn().map_err(|e| format!("No se pudo abrir la app: {e}"))?;
+            #[cfg(windows)] trabajos::seguir(marca, &h);
             a.insert(id.into(), (h.id(), detenida.clone()));
             EN_CURSO.lock().unwrap().insert(id.into(), (orden.into(), registro.into(), Instant::now()));
             h
@@ -53,8 +54,8 @@ impl Abiertas {
         // Una app web no abre su propia ventana: se abre el navegador en cuanto responda.
         let (mut web, mut vuelta) = (es_web(dir, orden), 0u32);
         let codigo = loop {
-            match h.try_wait() { Ok(None) => {} Ok(Some(e)) => break e.code().or(e.signal().map(|s| 128 + s)), Err(_) => break None }
-            if detenida.load(Ordering::SeqCst) && pedido.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(5) { senal("-KILL", &format!("-{}", h.id())); }
+            match h.try_wait() { Ok(None) => {} Ok(Some(e)) => break sistema::codigo(e), Err(_) => break None }
+            if detenida.load(Ordering::SeqCst) && pedido.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(5) { sistema::matar_grupo(h.id()); }
             vuelta += 1;
             if web && vuelta % 5 == 0 { if let Some(u) = direccion(&ultimo(&final_de(registro))).filter(|u| responde(u)) { web = false; navegar(&u); } }
             std::thread::sleep(Duration::from_millis(100));
@@ -72,7 +73,6 @@ impl Abiertas {
     }
 }
 
-fn senal(cual: &str, a: &str) { let _ = Command::new("kill").args([cual, "--", a]).stderr(Stdio::null()).status(); }
 
 pub fn final_de(f: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
@@ -138,7 +138,7 @@ pub fn leer_apertura(texto: &str) -> (String, Option<String>) {
                 // Las líneas de un bloque se corren una tras otra. Ya se parte en la carpeta del proyecto.
                 Some((true, v)) => { let o = v.join(" && "); if servible(&o) && abre(&o) { dicho = Some(o); } }
                 Some(_) => {}
-                None => bloque = Some((matches!(lengua.trim(), "" | "sh" | "bash" | "shell" | "console" | "zsh"), vec![])),
+                None => bloque = Some((matches!(lengua.trim(), "" | "sh" | "bash" | "shell" | "console" | "zsh" | "cmd" | "bat" | "batch"), vec![])),
             }
         } else if let Some((_, v)) = &mut bloque {
             let x = l.trim().trim_start_matches("$ ");
@@ -155,6 +155,7 @@ pub fn con_dependencias(orden: &str, dir: &Path) -> String {
 }
 
 /// Los procesos vivos que nacieron de esa prueba.
+#[cfg(not(windows))]
 fn marcados(marca: &str) -> Vec<(u32, String)> {
     let busca = format!("{MARCA}={marca}");
     let mut v: Vec<(u32, String)> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| {
@@ -167,7 +168,50 @@ fn marcados(marca: &str) -> Vec<(u32, String)> {
     v
 }
 /// Cierra lo que dejó abierto una prueba. Vuelve a mirar la marca: un número de proceso puede ser hoy de otro programa.
-pub fn cerrar_restos(marca: &str) { if marca.is_empty() { return; } for (p, _) in marcados(marca) { senal("-TERM", &p.to_string()); } }
+pub fn cerrar_restos(marca: &str) { if marca.is_empty() { return; } cerrar_marcados(marca); }
+#[cfg(not(windows))]
+fn cerrar_marcados(marca: &str) { for (p, _) in marcados(marca) { let _ = std::process::Command::new("kill").args(["-TERM", "--", &p.to_string()]).stderr(Stdio::null()).status(); } }
+#[cfg(windows)]
+use trabajos::{cerrar as cerrar_marcados, marcados};
+
+/// En Windows no se puede leer el entorno de otro proceso: cada app abierta va en un «trabajo», que recuerda todo lo que nació de ella.
+#[cfg(windows)]
+mod trabajos {
+    use std::{collections::BTreeMap, os::windows::io::AsRawHandle, process::Child, sync::Mutex};
+    use windows_sys::Win32::{Foundation::{CloseHandle, HANDLE}, System::JobObjects::*};
+    struct Trabajo(HANDLE);
+    // SAFETY: Windows permite usar este identificador desde cualquier hilo.
+    unsafe impl Send for Trabajo {}
+    impl Drop for Trabajo { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
+    static ABIERTOS: Mutex<BTreeMap<String, Trabajo>> = Mutex::new(BTreeMap::new());
+
+    pub fn seguir(marca: &str, h: &Child) {
+        // SAFETY: se comprueba que el trabajo se haya creado; desde ahí tiene un único dueño.
+        unsafe {
+            let t = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if t.is_null() { return; }
+            let t = Trabajo(t);
+            if AssignProcessToJobObject(t.0, h.as_raw_handle() as HANDLE) != 0 { ABIERTOS.lock().unwrap().insert(marca.into(), t); }
+        }
+    }
+    pub fn marcados(marca: &str) -> Vec<(u32, String)> {
+        let mut a = ABIERTOS.lock().unwrap();
+        let Some(t) = a.get(marca) else { return vec![] };
+        // Dos contadores de 32 bits y la lista de números de proceso.
+        let mut b = vec![0usize; 1 + 512];
+        let pids: Vec<u32> = unsafe {
+            if QueryInformationJobObject(t.0, JobObjectBasicProcessIdList, b.as_mut_ptr().cast(), std::mem::size_of_val(&b[..]) as u32, std::ptr::null_mut()) == 0 { return vec![]; }
+            let l = &*b.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            let n = l.NumberOfProcessIdsInList as usize;
+            b[1..1 + n.min(512)].iter().map(|p| *p as u32).collect()
+        };
+        // La consola oculta es de Windows y se cierra sola.
+        let v: Vec<(u32, String)> = crate::sistema::procesos().into_iter().filter(|(p, _, n)| pids.contains(p) && !n.eq_ignore_ascii_case("conhost.exe")).map(|(p, _, n)| (p, n)).collect();
+        if v.is_empty() { a.remove(marca); }
+        v
+    }
+    pub fn cerrar(marca: &str) { if let Some(t) = ABIERTOS.lock().unwrap().remove(marca) { unsafe { TerminateJobObject(t.0, 1); } } }
+}
 
 /// El programa en Rust que abre la interfaz de quickshell, si el proyecto tiene uno.
 fn iniciador(dir: &Path) -> Option<String> {
@@ -222,6 +266,7 @@ mod pruebas {
         for t in ["Corrí `cargo test` y `npm run build`", "```js\nnpm run dev\n```", "Prueba `devolver()`", "Probar: "] { assert_eq!(lee(t), None, "{t}"); }
     }
 
+    #[cfg(unix)]
     #[test]
     fn abre_el_navegador_si_es_web() {
         assert_eq!(direccion("  ➜  Local:   http://localhost:5173/\n").unwrap(), "http://localhost:5173/");
@@ -243,6 +288,7 @@ mod pruebas {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    #[cfg(unix)]
     #[test]
     fn abre_y_encuentra_lo_que_quedo() {
         let d = std::env::temp_dir().join(format!("nexoade-lanzar-{}", std::process::id()));
@@ -283,5 +329,29 @@ mod pruebas {
         std::fs::write(d.join("src/main.rs"), "Command::new(\"qs\")").unwrap();
         assert_eq!(sugerir(&d).unwrap(), "cargo run --release");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn abre_y_encuentra_lo_que_quedo_en_windows() {
+        let d = std::env::temp_dir().join(format!("nexoade-lanzar-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, r, m) = (Abiertas::default(), d.join("r"), format!("{}-w", std::process::id()));
+        let f = a.abrir("1", &m, "echo hola&& exit 3", &d, &r, &|_| ()).unwrap();
+        assert!(f.codigo == Some(3) && f.salida.contains("hola") && f.quedaron.is_empty() && !f.detenida, "{f:?}");
+        let f = a.abrir("1", &m, "start \"\" /b ping -n 60 127.0.0.1 >nul", &d, &r, &|_| ()).unwrap();
+        assert!(f.quedaron.iter().any(|x| x.1.eq_ignore_ascii_case("ping.exe")), "{f:?}");
+        cerrar_restos(&m);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(marcados(&m).is_empty() && !crate::sistema::procesos().iter().any(|p| f.quedaron.iter().any(|q| q.0 == p.0)));
+        std::thread::scope(|s| {
+            let h = s.spawn(|| a.abrir("1", &m, "ping -n 60 127.0.0.1 >nul", &d, &r, &|_| ()).unwrap());
+            while !a.tiene("1") { std::thread::sleep(Duration::from_millis(20)); }
+            std::thread::sleep(Duration::from_millis(500));
+            a.cerrar("1");
+            let f = h.join().unwrap();
+            assert!(f.detenida && f.segundos < 10 && f.quedaron.is_empty(), "{f:?}");
+        });
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

@@ -12,6 +12,7 @@ mod consola;
 mod general;
 mod otros;
 mod prueba;
+mod sistema;
 mod skills;
 mod uso;
 mod version;
@@ -78,16 +79,16 @@ fn guardar_roles(app: State<App>, roles: Vec<Rol>) -> Result<(), String> {
 fn elegir_proyecto(app: AppHandle) -> Result<Option<String>, String> {
     let Some(p) = app.dialog().file().set_title("Abrir proyecto").blocking_pick_folder() else { return Ok(None) };
     let p = p.into_path().map_err(|e| e.to_string())?;
-    Ok(Some(nucleo::git(&p, &["rev-parse", "--show-toplevel"]).map_or(p.display().to_string(), |s| s.trim().into())))
+    Ok(Some(nucleo::git(&p, &["rev-parse", "--show-toplevel"]).map_or(sistema::texto(&p), |s| s.trim().into())))
 }
 
 #[tauri::command(async)]
 fn elegir_carpeta(app: AppHandle, titulo: String) -> Result<Option<String>, String> {
-    app.dialog().file().set_title(titulo).blocking_pick_folder().map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
+    app.dialog().file().set_title(titulo).blocking_pick_folder().map(|p| p.into_path().map(|p| sistema::texto(&p)).map_err(|e| e.to_string())).transpose()
 }
 
 #[tauri::command(async)]
-fn crear_proyecto(padre: String, nombre: String, idea: String) -> Result<String, String> { nucleo::crear_proyecto(Path::new(&padre), &nombre, &idea).map(|p| p.display().to_string()) }
+fn crear_proyecto(padre: String, nombre: String, idea: String) -> Result<String, String> { nucleo::crear_proyecto(Path::new(&padre), &nombre, &idea).map(|p| sistema::texto(&p)) }
 
 #[tauri::command(async)]
 fn repo(proyecto: String) -> Option<nucleo::Repo> { nucleo::repo(Path::new(&proyecto)) }
@@ -228,7 +229,7 @@ fn skills_de(h: AppHandle, app: State<App>, proyecto: String) -> Vec<skills::Ski
 /// Comprueba que una carpeta de fuera del proyecto se pueda compartir con los agentes.
 #[tauri::command(async)]
 fn compartible(h: AppHandle, app: State<App>, ruta: String) -> Result<String, String> {
-    archivos::compartible(&ruta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos).map(|d| d.display().to_string())
+    archivos::compartible(&ruta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos).map(|d| sistema::texto(&d))
 }
 #[tauri::command(async)]
 fn fuera(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, texto: String) -> Vec<archivos::Fuera> {
@@ -254,7 +255,7 @@ fn adjuntar(app: State<App>, pedido: tauri::ipc::Request) -> Result<String, Stri
     let d = app.datos.join("adjuntos");
     std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join(&nombre), b)).map_err(|e| format!("No se pudo guardar el archivo: {e}"))?;
     // No todos los modelos leen un PDF. Si el sistema no trae cómo, va igual sin su texto.
-    if b.starts_with(b"%PDF-") { let f = d.join(&nombre); let _ = std::process::Command::new("timeout").args(["20", "pdftotext", "-layout", "-l", "400"]).arg(&f).arg(nucleo::texto_de(&f)).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status(); }
+    if cfg!(not(windows)) && b.starts_with(b"%PDF-") { let f = d.join(&nombre); let _ = std::process::Command::new("timeout").args(["20", "pdftotext", "-layout", "-l", "400"]).arg(&f).arg(nucleo::texto_de(&f)).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status(); }
     Ok(nombre)
 }
 /// El texto de un documento de Word, Excel o PowerPoint, que la interfaz sabe leer y los agentes no.
@@ -271,8 +272,7 @@ fn quitar_adjunto(app: State<App>, nombre: String) -> Result<(), String> { let f
 #[tauri::command(async)]
 fn consola_abrir(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, columnas: u16, filas: u16, canal: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> Result<u32, String> {
     let dir = if Path::new(&proyecto) == general::carpeta(&app.datos) { h.path().home_dir().map_err(|e| e.to_string())? } else { raiz(&app, id, proyecto) };
-    let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/sh".into());
-    consola::abrir(&shell, &dir, columnas, filas, move |a| { let _ = canal.send(match a { consola::Aviso::Texto(b) => tauri::ipc::InvokeResponseBody::Raw(b), consola::Aviso::Fin => tauri::ipc::InvokeResponseBody::Json(r#"{"fin":true}"#.into()) }); })
+    consola::abrir(&consola::shell(), &dir, columnas, filas, move |a| { let _ = canal.send(match a { consola::Aviso::Texto(b) => tauri::ipc::InvokeResponseBody::Raw(b), consola::Aviso::Fin => tauri::ipc::InvokeResponseBody::Json(r#"{"fin":true}"#.into()) }); })
 }
 #[tauri::command(async)]
 fn consola_escribir(n: u32, texto: String) -> Result<(), String> { consola::escribir(n, &texto) }
@@ -287,7 +287,7 @@ fn consola_cerrar(n: u32) { consola::cerrar(n) }
 /// Cambia al tiro los chats generales, también el que esté trabajando.
 #[tauri::command]
 fn permiso_general(app: State<App>, todo: bool) { app.misiones.lock().unwrap().values().filter(|c| c.es_general()).for_each(|c| c.permitir_todo(todo)); }
-fn simple(nombre: &str) -> Result<&str, String> { if nombre.is_empty() || nombre.starts_with('.') || nombre.contains(['/', '\0']) { Err("Ese nombre no es válido.".into()) } else { Ok(nombre) } }
+fn simple(nombre: &str) -> Result<&str, String> { if nombre.is_empty() || nombre.starts_with('.') || nombre.contains(['/', '\0']) || sistema::enganoso(nombre) { Err("Ese nombre no es válido.".into()) } else { Ok(nombre) } }
 #[tauri::command(async)]
 fn imagen(app: State<App>, id: String, nombre: String) -> Result<tauri::ipc::Response, String> {
     std::fs::read(nucleo::adjuntos(&app.datos, simple(&id)?).join(simple(&nombre)?)).map(tauri::ipc::Response::new).map_err(|_| "La imagen ya no existe.".into())
@@ -306,7 +306,8 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     let en_general = Path::new(&proyecto) == general::carpeta(&app.datos);
     let casa = h.path().home_dir().map_err(|e| e.to_string())?;
     // Se comprueban de nuevo: el archivo de ajustes pudo cambiar por fuera. Las que ya no están se ignoran.
-    config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| d.display().to_string())).collect::<Result<_, _>>()?;
+    if !sistema::CON_CAJA { config.verificar.clear(); }
+    config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| sistema::texto(&d))).collect::<Result<_, _>>()?;
     if imagenes.len() > nucleo::MAX_ADJUNTOS { return Err(format!("Puedes adjuntar hasta {} archivos por mensaje.", nucleo::MAX_ADJUNTOS)); }
     for i in &imagenes { simple(i)?; }
     if !en_general { config.halladas = halladas(&h, &proyecto, &config.skills); }
@@ -385,7 +386,7 @@ fn prueba_sugerida(app: State<App>, id: Option<String>, proyecto: String) -> Res
 }
 /// La carpeta del chat general.
 #[tauri::command]
-fn equipo_local(app: State<App>) -> Result<String, String> { let d = general::carpeta(&app.datos); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?; Ok(d.display().to_string()) }
+fn equipo_local(app: State<App>) -> Result<String, String> { let d = general::carpeta(&app.datos); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?; Ok(sistema::texto(&d)) }
 /// La persona pidió que NexoADE ejecute un comando que el equipo escribió en el chat. Solo se puede desde el computador.
 #[tauri::command(async)]
 fn ejecutar_orden(h: AppHandle, app: State<App>, id: String, orden: String, permiso: Option<bool>) -> Result<(), String> {
@@ -469,7 +470,7 @@ fn conocidos(app: &App) -> Vec<String> {
 fn permitir(h: &AppHandle, app: &App, id: &str, carpeta: &str) -> Result<(), String> {
     let m = app.buscar(id)?.foto();
     if !m.mensajes.iter().any(|x| x.acceso.iter().any(|a| a == carpeta)) { return Err("Nadie pidió esa carpeta en este chat.".into()); }
-    let d = archivos::compartible(carpeta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos)?.display().to_string();
+    let d = archivos::compartible(carpeta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos).map(|d| sistema::texto(&d))?;
     let mut a = app.ajustes.lock().unwrap();
     let mut nuevos = a.clone();
     let p = nuevos.proyectos.entry(m.repo.clone()).or_default();

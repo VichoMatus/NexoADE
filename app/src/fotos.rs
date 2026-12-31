@@ -6,7 +6,7 @@ use crate::prueba::{caja, sueltos, ultimo};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::os::unix::process::CommandExt;
+use crate::sistema::{self, Aparte};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -71,7 +71,7 @@ impl<'a> Navegador<'a> {
         let mut h = Command::new("sh").args(["-c", "exec \"$0\" \"$@\" 3<&0 4>&1 </dev/null >/dev/null 2>&1"]).arg(programa)
             .args(["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--mute-audio", "--hide-scrollbars", "--password-store=basic"])
             .arg(format!("--user-data-dir={}", perfil.0.display())).arg("about:blank")
-            .process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("No se pudo abrir el navegador: {e}"))?;
+            .aparte().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("No se pudo abrir el navegador: {e}"))?;
         let (entrada, mut salida) = (h.stdin.take().unwrap(), h.stdout.take().unwrap());
         let hijo = Abierto(control.registrar(h));
         let (envia, llegan) = channel();
@@ -168,14 +168,15 @@ fn de_base64(t: &str) -> Option<Vec<u8>> {
 /// Abre la app con `orden` y fotografía `direccion`. Un error significa que no se pudo mirar, no que el cambio esté malo.
 pub fn sacar(orden: &str, direccion: &str, dir: &Path, repo: &Path, datos: &Path, destino: &Path, control: &Control) -> Result<Visto, String> {
     let (url, nombre, puerto) = local(direccion)?;
+    if !sistema::CON_CAJA { return Err(sistema::SIN_CAJA.into()); }
     if en_path("bwrap").is_none() { return Err("Falta el programa bwrap, que NexoADE usa para abrir la app sin riesgo.".into()); }
     // Si ya hay algo ahí, las fotos serían de otra versión.
     if responde(&nombre, puerto) { return Err(format!("Ya hay un programa abierto en el puerto {puerto}, quizá tu propia copia de la app. Ciérralo, o usa otro puerto en las opciones del proyecto.")); }
     let mut navegador = Navegador::abrir(control)?;
-    let casa = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?);
+    let casa = sistema::casa().ok_or("No se encontró tu carpeta personal.")?;
     let antes = sueltos(dir);
     let r = (|| {
-        let mut h = caja(dir, repo, datos, &casa).env("BROWSER", "none").args(["sh", "-c", &format!("exec 2>&1\n{orden}")]).process_group(0)
+        let mut h = caja(dir, repo, datos, &casa).env("BROWSER", "none").args(["sh", "-c", &format!("exec 2>&1\n{orden}")]).aparte()
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo abrir bwrap: {e}"))?;
         let (salida, fallas) = (seguir(h.stdout.take().unwrap()), seguir(h.stderr.take().unwrap()));
         let app = Abierto(control.registrar(h));

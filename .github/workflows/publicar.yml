@@ -69,8 +69,11 @@ jobs:
           path: salida
           if-no-files-found: error
 
+  windows:
+    uses: ./.github/workflows/windows.yml
+
   publicar:
-    needs: compilar
+    needs: [compilar, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,6 +82,15 @@ jobs:
         with:
           name: salida
           path: salida
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: salida
+      - name: Sumar Windows a lo que lee la app
+        run: |
+          s=$(sha256sum salida/nexoade-windows-x86_64.exe | cut -d' ' -f1)
+          jq --arg s "$s" '.sha256_windows=$s' salida/version.json > v.json
+          mv v.json salida/version.json
       - name: Crear la publicación
         env:
           GH_TOKEN: ${{ github.token }}

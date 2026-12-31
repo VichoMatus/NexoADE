@@ -2,8 +2,8 @@
 use crate::motor::{en_path, matar};
 use serde::Serialize;
 use serde_json::Value;
+use crate::sistema::{programa, Aparte};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -29,14 +29,13 @@ pub struct Detalle { pub pr: Pr, /** Último commit del PR al leerlo. */ pub cab
 const MAX_DIFF: usize = 1_500_000;
 const CAMPOS: &str = "number,title,author,state,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,additions,deletions,statusCheckRollup";
 
-fn gh(dir: &Path, args: &[&str]) -> Command { let mut c = Command::new("gh"); c.current_dir(dir).args(args); c }
+fn gh(dir: &Path, args: &[&str]) -> Command { let mut c = programa("gh"); c.current_dir(dir).args(args); c }
 
 /// Corre un programa sin que pueda quedarse esperando una respuesta en una terminal que no existe.
-fn correr(mut c: Command, entrada: Option<&str>, segundos: u64) -> Result<String, Falla> {
-    let nombre = c.get_program().to_string_lossy().into_owned();
-    if en_path(&nombre).is_none() { return Err(Falla { tipo: "falta", texto: format!("{nombre} no está instalado.") }); }
+fn correr(nombre: &str, mut c: Command, entrada: Option<&str>, segundos: u64) -> Result<String, Falla> {
+    if en_path(nombre).is_none() { return Err(Falla { tipo: "falta", texto: format!("{nombre} no está instalado.") }); }
     let mut h = c.env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0").env_remove("GH_REPO")
-        .process_group(0).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| Falla::otra(e.to_string()))?;
+        .aparte().stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| Falla::otra(e.to_string()))?;
     fn lector(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> { std::thread::spawn(move || { let mut v = vec![]; let _ = r.read_to_end(&mut v); String::from_utf8_lossy(&v).into_owned() }) }
     let (sal, err) = (lector(h.stdout.take().unwrap()), lector(h.stderr.take().unwrap()));
     if let (Some(t), Some(mut e)) = (entrada, h.stdin.take()) { let _ = e.write_all(t.as_bytes()); }
@@ -88,8 +87,8 @@ fn pr(v: &Value) -> Pr {
 
 pub fn lista(dir: &Path, cerrados: bool) -> Result<Lista, Falla> {
     let (repo, prs) = std::thread::scope(|s| {
-        let r = s.spawn(|| correr(gh(dir, &["repo", "view", "--json", "nameWithOwner,defaultBranchRef,visibility"]), None, 30));
-        let p = correr(gh(dir, &["pr", "list", "--limit", "50", "--state", if cerrados { "closed" } else { "open" }, "--json", CAMPOS]), None, 30);
+        let r = s.spawn(|| correr("gh", gh(dir, &["repo", "view", "--json", "nameWithOwner,defaultBranchRef,visibility"]), None, 30));
+        let p = correr("gh", gh(dir, &["pr", "list", "--limit", "50", "--state", if cerrados { "closed" } else { "open" }, "--json", CAMPOS]), None, 30);
         (r.join().unwrap(), p)
     });
     let (repo, prs) = (leer(&repo?)?, leer(&prs?)?);
@@ -99,10 +98,10 @@ pub fn lista(dir: &Path, cerrados: bool) -> Result<Lista, Falla> {
 pub fn detalle(dir: &Path, numero: u64) -> Result<Detalle, Falla> {
     let n = numero.to_string();
     let (v, diff, lineas, yo) = std::thread::scope(|s| {
-        let y = s.spawn(|| correr(gh(dir, &["api", "user", "--jq", ".login"]), None, 30));
-        let d = s.spawn(|| correr(gh(dir, &["pr", "diff", &n, "--color", "never"]), None, 40));
-        let l = s.spawn(|| correr(gh(dir, &["api", &format!("repos/{{owner}}/{{repo}}/pulls/{n}/comments?per_page=100")]), None, 30));
-        (correr(gh(dir, &["pr", "view", &n, "--json", &format!("{CAMPOS},headRefOid,body,mergeable,isCrossRepository,comments,reviews")]), None, 30), d.join().unwrap(), l.join().unwrap(), y.join().unwrap())
+        let y = s.spawn(|| correr("gh", gh(dir, &["api", "user", "--jq", ".login"]), None, 30));
+        let d = s.spawn(|| correr("gh", gh(dir, &["pr", "diff", &n, "--color", "never"]), None, 40));
+        let l = s.spawn(|| correr("gh", gh(dir, &["api", &format!("repos/{{owner}}/{{repo}}/pulls/{n}/comments?per_page=100")]), None, 30));
+        (correr("gh", gh(dir, &["pr", "view", &n, "--json", &format!("{CAMPOS},headRefOid,body,mergeable,isCrossRepository,comments,reviews")]), None, 30), d.join().unwrap(), l.join().unwrap(), y.join().unwrap())
     });
     let v = leer(&v?)?;
     let c = |autor: &Value, fecha: &Value, t: &Value, tipo, lugar| Comentario { autor: texto(autor), fecha: texto(fecha), texto: texto(t), tipo, lugar };
@@ -187,16 +186,16 @@ pub fn responder(dir: &Path, numero: u64, accion: &str, cuerpo: &str, cabeza: &s
     let evento = match accion { "aprobar" => "APPROVE", "cambios" => "REQUEST_CHANGES", "comentar" => "COMMENT", _ => return Err(Falla::otra("NexoADE no conoce esa respuesta.")) };
     let cuerpo = cuerpo.trim();
     if cuerpo.is_empty() && evento != "APPROVE" { return Err(Falla::otra("Escribe un mensaje para quien hizo el PR.")); }
-    let v = leer(&correr(gh(dir, &["pr", "view", &numero.to_string(), "--json", "state,headRefOid"]), None, 30)?)?;
+    let v = leer(&correr("gh", gh(dir, &["pr", "view", &numero.to_string(), "--json", "state,headRefOid"]), None, 30)?)?;
     if v["state"] != "OPEN" { return Err(Falla::otra("Este PR ya no está abierto.")); }
     if cabeza.is_empty() || v["headRefOid"] != cabeza { return Err(Falla::otra("El PR tiene commits nuevos desde que se leyó. No se envió nada: míralo otra vez antes de responder.")); }
     let datos = serde_json::json!({ "event": evento, "body": cuerpo, "commit_id": cabeza }).to_string();
-    correr(gh(dir, &["api", "--method", "POST", &format!("repos/{{owner}}/{{repo}}/pulls/{numero}/reviews"), "--input", "-"]), Some(&datos), 60).map(|_| ())
+    correr("gh", gh(dir, &["api", "--method", "POST", &format!("repos/{{owner}}/{{repo}}/pulls/{numero}/reviews"), "--input", "-"]), Some(&datos), 60).map(|_| ())
         .map_err(|f| if f.texto.contains("tardó demasiado") { Falla::otra("GitHub no confirmó si recibió tu respuesta. Actualiza el PR y revisa la conversación antes de enviarla otra vez.") } else { f })
 }
 
 /// Cambia la carpeta de la persona a la rama del PR. Git se niega si perdería cambios sin commit.
-pub fn traer(dir: &Path, numero: u64) -> Result<(), Falla> { correr(gh(dir, &["pr", "checkout", &numero.to_string()]), None, 120).map(|_| ()) }
+pub fn traer(dir: &Path, numero: u64) -> Result<(), Falla> { correr("gh", gh(dir, &["pr", "checkout", &numero.to_string()]), None, 120).map(|_| ()) }
 
 /// El dueño del repositorio en una dirección https o ssh.
 fn dueno(url: &str) -> Option<&str> { let mut p = url.trim().trim_end_matches('/').rsplit(['/', ':']); p.next()?; p.next().filter(|d| !d.is_empty()) }
@@ -204,16 +203,16 @@ fn numero_en(t: &str) -> Option<u64> { let i = t.rfind("/pull/")?; t[i + 6..].ch
 
 /// Sube la rama a `origin`, sin forzar nunca. Entra con la sesión de gh sin tocar la configuración de Git de la persona.
 pub fn subir(dir: &Path, rama: &str) -> Result<(), Falla> {
-    let mut c = Command::new("git");
+    let mut c = programa("git");
     c.current_dir(dir).args(["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "origin", &format!("refs/heads/{rama}:refs/heads/{rama}")]);
-    correr(c, None, 180).map(|_| ())
+    correr("git", c, None, 180).map(|_| ())
 }
 
 pub struct Nuevo<'a> { pub rama: &'a str, pub base: &'a str, pub titulo: &'a str, pub cuerpo: &'a str, pub borrador: bool }
 /// Sube la rama y abre el PR. Si ya había uno para esa rama, devuelve su número.
 pub fn crear(dir: &Path, n: &Nuevo) -> Result<u64, Falla> {
     if n.titulo.trim().is_empty() { return Err(Falla::otra("Escribe un título para el PR.")); }
-    let repo = texto(&leer(&correr(gh(dir, &["repo", "view", "--json", "nameWithOwner"]), None, 30)?)?["nameWithOwner"]);
+    let repo = texto(&leer(&correr("gh", gh(dir, &["repo", "view", "--json", "nameWithOwner"]), None, 30)?)?["nameWithOwner"]);
     let url = crate::nucleo::git(dir, &["remote", "get-url", "--push", "origin"]).map_err(|_| Falla::otra("Este proyecto no tiene un remoto llamado origin al que subir la rama."))?;
     // Desde una copia propia (fork), GitHub pide decir de quién es la rama.
     let cabeza = match dueno(&url) { Some(d) if !repo.to_lowercase().starts_with(&format!("{}/", d.to_lowercase())) => format!("{d}:{}", n.rama), _ => n.rama.into() };
@@ -221,7 +220,7 @@ pub fn crear(dir: &Path, n: &Nuevo) -> Result<u64, Falla> {
     let (t, b, c) = (format!("--title={}", n.titulo.trim()), format!("--base={}", n.base), format!("--head={cabeza}"));
     let mut args = vec!["pr", "create", "--repo", &repo, &t, &b, &c, "--body-file", "-"];
     if n.borrador { args.push("--draft"); }
-    match correr(gh(dir, &args), Some(n.cuerpo), 60) {
+    match correr("gh", gh(dir, &args), Some(n.cuerpo), 60) {
         Ok(t) => numero_en(&t).ok_or_else(|| Falla::otra("El PR se creó, pero GitHub no informó su número. Búscalo en la lista.")),
         Err(f) if f.texto.contains("already exists") => numero_en(&f.texto).ok_or(f),
         Err(f) => Err(f),
@@ -230,12 +229,12 @@ pub fn crear(dir: &Path, n: &Nuevo) -> Result<u64, Falla> {
 
 /// Lo abre en el navegador, sin esperarlo.
 fn soltar(mut c: Command) -> Result<(), String> {
-    let mut h = c.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se pudo abrir el navegador.".to_string())?;
+    let mut h = c.aparte().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se pudo abrir el navegador.".to_string())?;
     std::thread::spawn(move || h.wait());
     Ok(())
 }
 pub fn ver(dir: &Path, numero: u64) -> Result<(), String> { soltar(gh(dir, &["pr", "view", &numero.to_string(), "--web"])) }
-pub fn abrir_codigo() -> Result<(), String> { let mut c = Command::new("xdg-open"); c.arg("https://github.com/login/device"); soltar(c) }
+pub fn abrir_codigo() -> Result<(), String> { crate::archivos::abrir_enlace("https://github.com/login/device") }
 
 static ENTRANDO: Mutex<Option<Arc<Mutex<Child>>>> = Mutex::new(None);
 pub fn cancelar() { if let Some(h) = ENTRANDO.lock().unwrap().take() { matar(&h); } }
@@ -247,8 +246,8 @@ fn codigo(l: &str) -> Option<&str> { l.split(|c: char| !c.is_ascii_alphanumeric(
 pub fn conectar(al_codigo: impl Fn(&str)) -> Result<(), Falla> {
     if en_path("gh").is_none() { return Err(Falla { tipo: "falta", texto: "gh no está instalado.".into() }); }
     cancelar();
-    let mut h = Command::new("gh").args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"]).env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1")
-        .process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| Falla::otra(e.to_string()))?;
+    let mut h = programa("gh").args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"]).env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1")
+        .aparte().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| Falla::otra(e.to_string()))?;
     let err = h.stderr.take().unwrap();
     let h = Arc::new(Mutex::new(h));
     *ENTRANDO.lock().unwrap() = Some(h.clone());

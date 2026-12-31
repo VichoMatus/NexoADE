@@ -1,0 +1,68 @@
+name: Windows
+
+on:
+  push:
+    branches: [feat/windows]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    env:
+      # Sin esto, el programa pediría instalar aparte las bibliotecas de Visual C++.
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir el transcriptor
+        run: |
+          git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp "$RUNNER_TEMP/whisper"
+          test "$(git -C "$RUNNER_TEMP/whisper" rev-parse HEAD)" = 96ec4d9823e9d0211944172da35f9f29134af990
+          cmake -S "$RUNNER_TEMP/whisper" -B "$RUNNER_TEMP/voz" -A x64 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/voz" --config Release --target whisper-cli -j 4
+          mkdir salida
+          cp "$(find "$RUNNER_TEMP/voz" -name whisper-cli.exe | head -1)" salida/nexoade-voz-windows-x86_64.exe
+          salida/nexoade-voz-windows-x86_64.exe --help > /dev/null 2>&1
+          echo "NEXOADE_VOZ_SUMA=$(sha256sum salida/nexoade-voz-windows-x86_64.exe | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Probar
+        working-directory: app
+        run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.com
+          cargo test --release --locked
+      - name: Compilar
+        working-directory: app
+        run: |
+          cargo build --release --locked
+          cp target/release/nexoade.exe ../salida/nexoade-windows-x86_64.exe
+          ../salida/nexoade-windows-x86_64.exe --version | cat
+      # Abre la app de verdad y le saca una foto a la pantalla del equipo de GitHub.
+      - name: Abrir la app
+        shell: powershell
+        run: |
+          $p = Start-Process salida\nexoade-windows-x86_64.exe -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+          $i.Save("$pwd\pantalla.png")
+          if ($p.HasExited) { throw "La app se cerró sola con el código $($p.ExitCode)" }
+          "Ventana: $((Get-Process -Id $p.Id).MainWindowTitle)"
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pantalla
+          path: pantalla.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: salida
+          if-no-files-found: error

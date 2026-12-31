@@ -1,5 +1,6 @@
 //! Lectura de la carpeta del proyecto, siempre sin salir de ella.
 use serde::Serialize;
+use crate::sistema;
 use std::path::{Component, Path, PathBuf};
 
 const MAX: u64 = 1_000_000;
@@ -9,17 +10,18 @@ const DOCUMENTOS: [&str; 27] = ["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp
 
 /// Convierte una ruta relativa en una real dentro de `raiz`. Rechaza `..`, los enlaces que salen de la carpeta y lo interno de Git.
 pub fn dentro(raiz: &Path, ruta: &str) -> Result<PathBuf, String> {
-    let raiz = raiz.canonicalize().map_err(|_| "La carpeta del proyecto ya no existe.".to_string())?;
+    let raiz = sistema::real(&raiz).map_err(|_| "La carpeta del proyecto ya no existe.".to_string())?;
     let r = Path::new(ruta);
     let r = r.strip_prefix(&raiz).unwrap_or(r);
-    if r.is_absolute() || r.components().any(|c| matches!(c, Component::ParentDir)) { return Err(format!("{ruta} está fuera del proyecto.")); }
+    if r.is_absolute() || r.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_) | Component::RootDir)) { return Err(format!("{ruta} está fuera del proyecto.")); }
     let mut real = raiz.clone();
     for c in r.components() {
         if let Component::Normal(n) = c {
             if n.eq_ignore_ascii_case(".git") { return Err("Los archivos internos de Git no están disponibles.".into()); }
+            if sistema::enganoso(&n.to_string_lossy()) { return Err(format!("{ruta} tiene un nombre que NexoADE no abre.")); }
             real.push(n);
             // También detecta un enlace roto, que al escribir crearía un archivo en otro lugar.
-            if real.symlink_metadata().is_ok() { real = real.canonicalize().map_err(|_| format!("{ruta} es un enlace roto."))?; }
+            if real.symlink_metadata().is_ok() { real = sistema::real(&real).map_err(|_| format!("{ruta} es un enlace roto."))?; }
             if !real.starts_with(&raiz) { return Err(format!("{ruta} apunta fuera del proyecto.")); }
         }
     }
@@ -91,10 +93,10 @@ pub fn guardar_texto(raiz: &Path, ruta: &str, texto: &str, antes: Option<&str>) 
 
 /// Carpeta de fuera del proyecto que se puede compartir con los agentes, en solo lectura.
 pub fn compartible(ruta: &str, casa: &Path, datos: &Path) -> Result<PathBuf, String> {
-    let d = Path::new(ruta).canonicalize().ok().filter(|d| d.is_dir()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
-    let casa = casa.canonicalize().unwrap_or(casa.into());
+    let d = sistema::real(Path::new(ruta)).ok().filter(|d| d.is_dir()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
+    let casa = sistema::real(&casa).unwrap_or(casa.into());
     if casa.starts_with(&d) || datos.starts_with(&d) || d.starts_with(datos) || d.components().count() < 3 { return Err("Esa carpeta es demasiado amplia para compartirla. Elige una más específica.".into()); }
-    const PRIVADAS: [&str; 12] = [".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".mozilla", ".config"];
+    const PRIVADAS: [&str; 13] = ["AppData", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".mozilla", ".config"];
     if let Ok(r) = d.strip_prefix(&casa) {
         let primera = r.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
         if PRIVADAS.contains(&primera.as_str()) || r.starts_with(".local/share/keyrings") { return Err("Esa carpeta puede guardar claves o sesiones, así que NexoADE no la comparte. Copia al proyecto lo que necesites.".into()); }
@@ -107,15 +109,16 @@ pub struct Fuera { pub ruta: String, /** La que habría que compartir, si se pue
 
 /// Rutas de un mensaje que existen, pero que el equipo no puede ver.
 pub fn fuera(texto: &str, casa: &Path, datos: &Path, visibles: &[PathBuf]) -> Vec<Fuera> {
-    let visibles: Vec<PathBuf> = visibles.iter().filter_map(|v| v.canonicalize().ok()).collect();
+    let visibles: Vec<PathBuf> = visibles.iter().filter_map(|v| sistema::real(&v).ok()).collect();
     let mut v: Vec<Fuera> = vec![];
     for t in texto.split(|c: char| c.is_whitespace() || "\"'`()[]<>«»“”,;".contains(c)) {
         let t = t.strip_prefix("file://").unwrap_or(t).trim_end_matches(['.', ':', '!', '?']);
-        let f = match t.strip_prefix("~/") { Some(r) => casa.join(r), None if t.starts_with('/') => t.into(), None => continue };
-        let Some(real) = f.canonicalize().ok().filter(|f| f.components().count() > 2 && !visibles.iter().any(|v| f.starts_with(v))) else { continue };
-        if ["/usr", "/etc", "/dev", "/proc", "/sys"].iter().any(|s| real.starts_with(s)) || v.iter().any(|x| x.ruta == t) { continue; }
+        #[cfg(windows)] let t = t.trim_start_matches('/');
+        let f = match t.strip_prefix("~/") { Some(r) => casa.join(r), None if sistema::completa(t) => t.into(), None => continue };
+        let Some(real) = sistema::real(&f).ok().filter(|f| f.components().count() > 2 && !visibles.iter().any(|v| f.starts_with(v))) else { continue };
+        if ["/usr", "/etc", "/dev", "/proc", "/sys", "C:/Windows", "C:/Program Files", "C:/Program Files (x86)"].iter().any(|s| real.starts_with(s)) || v.iter().any(|x| x.ruta == t) { continue; }
         let d = if real.is_dir() { real.as_path() } else { real.parent().unwrap_or(&real) };
-        v.push(Fuera { ruta: t.into(), carpeta: compartible(&d.display().to_string(), casa, datos).ok().map(|d| d.display().to_string()) });
+        v.push(Fuera { ruta: t.into(), carpeta: compartible(&d.display().to_string(), casa, datos).ok().map(|d| sistema::texto(&d)) });
     }
     v
 }
@@ -165,20 +168,16 @@ fn documento(raiz: &Path, ruta: &str) -> Result<PathBuf, String> {
 
 /// Abre un documento con el programa que la persona usa para ese tipo.
 pub fn abrir_fuera(raiz: &Path, ruta: &str) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
     let f = documento(raiz, ruta)?;
-    let mut h = Command::new("xdg-open").arg(f).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se encontró xdg-open para abrir el archivo.".to_string())?;
+    let mut h = sistema::abrir(f.as_os_str()).map_err(|_| "No se encontró con qué abrir el archivo.".to_string())?;
     std::thread::spawn(move || h.wait());
     Ok(())
 }
 
 /// Abre en el navegador un enlace en el que la persona hizo clic. Solo direcciones web.
 pub fn abrir_enlace(url: &str) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
     if !es_web(url) { return Err("Ese enlace no es una dirección web.".into()); }
-    let mut h = Command::new("xdg-open").arg(url).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "No se encontró xdg-open para abrir el navegador.".to_string())?;
+    let mut h = sistema::abrir(url.as_ref()).map_err(|_| "No se encontró con qué abrir el navegador.".to_string())?;
     std::thread::spawn(move || h.wait());
     Ok(())
 }
@@ -186,17 +185,26 @@ fn es_web(url: &str) -> bool { url.strip_prefix("https://").or(url.strip_prefix(
 
 /// Abre la terminal del sistema en una carpeta.
 pub fn terminal(dir: &Path) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Aquí sí se quiere una ventana nueva.
+        return Command::new("cmd.exe").current_dir(dir).creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| format!("No se pudo abrir la terminal: {e}"));
+    }
+    #[cfg(not(windows))]
+    {
+    use {sistema::Aparte, std::process::Stdio};
     let preferida = std::env::var("TERMINAL").unwrap_or_default();
     for t in [preferida.as_str(), "xdg-terminal-exec", "ghostty", "kitty", "alacritty", "foot", "wezterm", "ptyxis", "kgx", "konsole", "gnome-terminal", "xfce4-terminal", "xterm"] {
         if t.is_empty() { continue; }
-        if let Ok(mut h) = Command::new(t).current_dir(dir).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        if let Ok(mut h) = Command::new(t).current_dir(dir).aparte().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             std::thread::spawn(move || h.wait());
             return Ok(());
         }
     }
     Err("No se encontró una terminal instalada. Define cuál usar en la variable TERMINAL.".into())
+    }
 }
 
 #[cfg(test)]
@@ -207,6 +215,23 @@ mod pruebas {
     #[ignore]
     fn terminal_real() { terminal(Path::new(&std::env::var("NEXOADE_DIR").unwrap())).unwrap(); std::thread::sleep(std::time::Duration::from_secs(3)); }
 
+    #[cfg(windows)]
+    #[test]
+    fn no_sale_de_la_carpeta_con_nombres_de_windows() {
+        let base = std::env::temp_dir().join(format!("nexoade-arch-{}", std::process::id()));
+        let p = base.join("p");
+        for d in ["src", ".git"] { std::fs::create_dir_all(p.join(d)).unwrap(); }
+        for f in ["src/a.txt", ".git/config", "../secreto"] { std::fs::write(p.join(f), "hola").unwrap(); }
+        for malo in ["../secreto", r"..\secreto", r"src\..\..\secreto", "C:/Windows/win.ini", r"\Windows\win.ini", "C:secreto", ".git/config", r".GIT\config", ".git./config", ".git /config", "GIT~1/config", ".git::$INDEX_ALLOCATION/config", "src/a.txt:oculto"] { assert!(dentro(&p, malo).is_err(), "{malo}"); }
+        assert_eq!(leer(&p, "src/a.txt").unwrap(), "hola");
+        assert_eq!(leer(&p, r"src\a.txt").unwrap(), "hola");
+        let h = huella(&p, "src/a.txt").unwrap();
+        guardar_texto(&p, "src/a.txt", "chao", Some(&h)).unwrap();
+        assert_eq!(leer(&p, "src/a.txt").unwrap(), "chao");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn no_sale_de_la_carpeta() {
         let base = std::env::temp_dir().join(format!("nexoade-arch-{}", std::process::id()));
@@ -237,6 +262,7 @@ mod pruebas {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn guarda_sin_pisar_ni_cambiar_el_formato() {
         use std::os::unix::fs::PermissionsExt;
@@ -275,7 +301,7 @@ mod pruebas {
 
     #[test]
     fn comparte_solo_carpetas_seguras() {
-        let casa = std::env::temp_dir().canonicalize().unwrap().join(format!("nexoade-casa-{}", std::process::id()));
+        let casa = sistema::real(&std::env::temp_dir()).unwrap().join(format!("nexoade-casa-{}", std::process::id()));
         let (datos, proyecto) = (casa.join(".local/share/app"), casa.join("p"));
         for d in [".ssh", "notas/a", "p", ".local/share/app/x", ".t3"] { std::fs::create_dir_all(casa.join(d)).unwrap(); }
         for f in ["notas/a/x.md", "suelto.md", "p/y.md"] { std::fs::write(casa.join(f), "x").unwrap(); }

@@ -43,7 +43,9 @@ El video usa la interfaz real con datos de ejemplo. Parte en silencio: activa el
 
 ## Instalar
 
-Funciona en Linux x86_64. Copia esto en una terminal:
+### En Linux
+
+Funciona en equipos x86_64. Copia esto en una terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh | sh
@@ -59,6 +61,14 @@ Para quitarla:
 curl -fsSL https://raw.githubusercontent.com/VichoMatus/NexoADE/main/instalar.sh | sh -s -- --quitar
 ```
 
+### En Windows (primera versión)
+
+Descarga `nexoade-windows-x86_64.exe` desde [la última versión](https://github.com/VichoMatus/NexoADE/releases/latest), déjalo en una carpeta tuya, como `Documentos\NexoADE`, y ábrelo. Necesitas Windows 10 u 11 de 64 bits y [Git](https://git-scm.com/download/win). Como el programa no tiene una firma pagada, Windows puede avisar que no lo reconoce.
+
+Funciona con `claude`, `codex` y modelos abiertos. Todavía no están Antigravity, opencode, Copilot, la comprobación automática ni las fotos: usan una caja que aísla lo que corre, y en Windows aún no hay una equivalente.
+
+Para quitarla, borra el archivo. Tus chats y ajustes quedan en `%APPDATA%\dev.nexoade.escritorio`.
+
 ## Desarrollar
 
 Necesitas Rust estable y los archivos de desarrollo de WebKitGTK 4.1.
@@ -73,6 +83,7 @@ Para publicar una versión, describe los cambios en `NOVEDADES.md`, haz commit e
 
 ## Estructura
 
+- `app/src/sistema.rs`: lo que cambia entre Linux y Windows.
 - `ui/`: interfaz en HTML, CSS y JavaScript, sin dependencias. `mosaico.js` acomoda los paneles.
 - `ui/probar.js`: abrir la app del proyecto y revisar cómo se cierra.
 - `app/src/general.rs`: el chat general y los comandos que la persona aprueba en él.

@@ -7,9 +7,9 @@ use crate::uso::Uso;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::os::unix::process::CommandExt;
+use crate::sistema::{self, Aparte};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -29,10 +29,9 @@ pub fn iniciar(datos: &Path) {
 
 /// El archivo guarda claves, así que solo lo puede leer tu usuario.
 fn escribir_privado(ruta: &Path, v: &impl Serialize) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = ruta.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
-    let r = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(&serde_json::to_vec(v)?)).and_then(|_| std::fs::rename(&tmp, ruta));
+    let r = sistema::privado().create_new(true).open(&tmp).and_then(|mut f| f.write_all(&serde_json::to_vec(v)?)).and_then(|_| std::fs::rename(&tmp, ruta));
     r.map_err(|e| format!("No se pudo guardar: {e}"))
 }
 
@@ -81,10 +80,10 @@ fn http(s: &Servidor, ruta: &str, cuerpo: Option<&Value>, limite: Option<u32>, c
     let mut conf = format!("url = {}\nheader = \"Content-Type: application/json\"\n", entre(&format!("{}{ruta}", s.url)));
     if !s.clave.is_empty() { conf += &format!("header = {}\n", entre(&format!("Authorization: Bearer {}", s.clave))); }
     if let Some(c) = cuerpo { conf += &format!("data-binary = {}\n", entre(&c.to_string())); }
-    let mut c = Command::new("curl");
+    let mut c = sistema::programa("curl");
     c.args(["-q", "-sS", "-g", "--proto", "=http,https", "--connect-timeout", "8", "-w", "\n%{http_code}", "-K", "-"]);
     if let Some(l) = limite { c.args(["-m", &l.to_string()]); }
-    let mut h = c.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "Falta curl, que NexoADE usa para hablar con los modelos abiertos.")?;
+    let mut h = c.aparte().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "Falta curl, que NexoADE usa para hablar con los modelos abiertos.")?;
     let (mut entrada, mut salida) = (h.stdin.take().unwrap(), h.stdout.take().unwrap());
     let h = control.registrar(h);
     std::thread::spawn(move || { let _ = entrada.write_all(conf.as_bytes()); });

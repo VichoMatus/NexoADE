@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::sistema::programa;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -42,7 +42,7 @@ fn huella(llave: &str) -> String { hex(&Sha256::digest(llave.as_bytes())) }
 
 /// La dirección de este equipo en la red local y el tamaño de esa red. Ignora las redes de contenedores y las VPN.
 fn red() -> Option<(Ipv4Addr, u8)> {
-    let salida = |a: &[&str]| Command::new("ip").args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let salida = |a: &[&str]| programa("ip").args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let tras = |l: &str, k: &str| l.split_whitespace().skip_while(|x| *x != k).nth(1).map(str::to_string);
     for l in salida(&["-4", "-o", "route", "show", "default"]).lines() {
         let Some(dev) = tras(l, "dev").filter(|d| !["tun", "tap", "wg", "ppp", "tailscale", "docker", "br-", "virbr", "veth"].iter().any(|v| d.starts_with(v))) else { continue };
@@ -57,7 +57,7 @@ fn red() -> Option<(Ipv4Addr, u8)> {
 /// La orden que abre el puerto solo para la red local, si hay un cortafuegos activo.
 fn cortafuegos(en: SocketAddr, prefijo: u8) -> Option<String> {
     let SocketAddr::V4(a) = en else { return None };
-    let activo = |s: &str| Command::new("systemctl").args(["is-active", "--quiet", s]).status().is_ok_and(|e| e.success());
+    let activo = |s: &str| programa("systemctl").args(["is-active", "--quiet", s]).status().is_ok_and(|e| e.success());
     let base = Ipv4Addr::from(u32::from(*a.ip()) & u32::MAX.checked_shl(32 - u32::from(prefijo)).unwrap_or(0));
     if activo("ufw") { Some(format!("sudo ufw allow from {base}/{prefijo} to any port {} proto tcp", a.port())) }
     else if activo("firewalld") { Some(format!("sudo firewall-cmd --add-port={}/tcp", a.port())) } else { None }

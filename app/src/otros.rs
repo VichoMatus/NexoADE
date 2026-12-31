@@ -8,7 +8,7 @@ use std::process::Command;
 /// Lenguajes instalados en la carpeta personal, para que opencode pueda correr las pruebas del proyecto.
 const LENGUAJES: [&str; 9] = [".cargo/bin", ".rustup", ".nvm", ".bun/bin", ".deno/bin", ".pyenv", ".local/share/fnm", ".local/share/mise", ".sdkman"];
 
-fn casa() -> Result<PathBuf, String> { std::env::var_os("HOME").map(PathBuf::from).ok_or("Falta HOME.".into()) }
+fn casa() -> Result<PathBuf, String> { crate::sistema::casa().ok_or("No se encontró tu carpeta personal.".into()) }
 fn xdg(variable: &str, normal: &str) -> Result<PathBuf, String> { Ok(std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(casa()?.join(normal))) }
 
 /// Lo que hay que mostrar en la caja para abrir un programa: si vino de npm, también necesita los paquetes vecinos.

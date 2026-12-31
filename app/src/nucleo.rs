@@ -3,13 +3,13 @@ use crate::general;
 use crate::fotos::{self, Visto};
 use crate::github;
 use crate::prueba;
+use crate::sistema;
 use crate::skills::{self, Skill, Usada, Uso};
 use std::collections::BTreeMap;
 use crate::motor::{agotado, busca, cuenta, marcar_agotado, sin_tokens, Control, Motor, Pedido, Respuesta};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -121,7 +121,7 @@ pub struct Proyecto {
 }
 
 impl Proyecto {
-    pub fn con_fotos(&self) -> bool { !self.abrir.trim().is_empty() && !self.direccion.trim().is_empty() }
+    pub fn con_fotos(&self) -> bool { sistema::CON_CAJA && !self.abrir.trim().is_empty() && !self.direccion.trim().is_empty() }
     /// Lo que todos los agentes deben saber del proyecto.
     fn contexto(&self) -> String {
         let f = match self.formato {
@@ -235,8 +235,10 @@ pub struct Mision {
     #[serde(skip)] pub fotos: Vec<String>,
 }
 
+/// Windows corta las rutas en 260 letras si no se le pide lo contrario.
+const LARGAS: &[&str] = if cfg!(windows) { &["-c", "core.longpaths=true"] } else { &[] };
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let o = Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
+    let o = sistema::programa("git").arg("-C").arg(dir).args(LARGAS).args(args).output().map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
 }
 
@@ -278,7 +280,7 @@ pub fn cambiar_rama(dir: &Path, rama: &str, crear: bool) -> Result<(), String> {
 /// Crea la carpeta de un proyecto nuevo con su idea en el README y un primer commit, que el equipo necesita para trabajar aparte.
 pub fn crear_proyecto(padre: &Path, nombre: &str, idea: &str) -> Result<PathBuf, String> {
     let nombre = nombre.trim();
-    if nombre.is_empty() || nombre.starts_with(['.', '-']) || nombre.contains(['/', '\0']) { return Err("Escribe un nombre de carpeta válido, sin barras ni punto inicial.".into()); }
+    if nombre.is_empty() || nombre.starts_with(['.', '-']) || nombre.contains(['/', '\0']) || sistema::enganoso(nombre) { return Err("Escribe un nombre de carpeta válido, sin barras ni punto inicial.".into()); }
     if idea.trim().is_empty() { return Err("Cuéntame tu idea para empezar.".into()); }
     let d = padre.join(nombre);
     // create_dir falla si ya existe, así que nunca se escribe sobre una carpeta con contenido.
@@ -286,13 +288,13 @@ pub fn crear_proyecto(padre: &Path, nombre: &str, idea: &str) -> Result<PathBuf,
     let r = std::fs::write(d.join("README.md"), format!("# {nombre}\n\n{}\n", idea.trim())).map_err(|e| e.to_string())
         .and_then(|_| git(&d, &["init", "-q"])).and_then(|_| identidad(&d)).and_then(|_| git(&d, &["add", "README.md"])).and_then(|_| git(&d, &["commit", "-qm", "Idea inicial"]));
     if let Err(e) = r { let _ = std::fs::remove_dir_all(&d); return Err(format!("No se pudo preparar el proyecto: {e}")); }
-    d.canonicalize().map_err(|e| e.to_string())
+    sistema::real(&d).map_err(|e| e.to_string())
 }
 
 /// Sin nombre ni correo, Git no hace commits. Si la persona nunca los configuró, se usan unos locales, solo en este proyecto.
 fn identidad(d: &Path) -> Result<(), String> {
     if git(d, &["var", "GIT_AUTHOR_IDENT"]).is_ok() && git(d, &["var", "GIT_COMMITTER_IDENT"]).is_ok() { return Ok(()); }
-    let yo = std::env::var("USER").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "nexoade".into());
+    let yo = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| "nexoade".into());
     for (k, v) in [("user.name", yo.clone()), ("user.email", format!("{yo}@localhost"))] { if git(d, &["config", k]).is_err() { git(d, &["config", k, &v])?; } }
     Ok(())
 }
@@ -303,8 +305,8 @@ const IGNORAR: &str = "node_modules/\ntarget/\ndist/\nbuild/\n.next/\n.venv/\nve
 pub fn preparar_git(d: &Path) -> Result<(), String> {
     if crate::motor::en_path("git").is_none() { return Err("Falta el programa Git. Instálalo y vuelve a intentar.".into()); }
     if git(d, &["rev-parse", "--verify", "HEAD"]).is_ok() { return Ok(()); }
-    let real = d.canonicalize().map_err(|_| "La carpeta del proyecto ya no existe.")?;
-    if std::env::var_os("HOME").and_then(|c| Path::new(&c).canonicalize().ok()).is_some_and(|c| c.starts_with(&real)) { return Err("Esta es tu carpeta personal, o una que la contiene. Abre como proyecto una carpeta más específica.".into()); }
+    let real = sistema::real(d).map_err(|_| "La carpeta del proyecto ya no existe.")?;
+    if sistema::casa().and_then(|c| sistema::real(&c).ok()).is_some_and(|c| c.starts_with(&real)) { return Err("Esta es tu carpeta personal, o una que la contiene. Abre como proyecto una carpeta más específica.".into()); }
     let nuevo = git(d, &["rev-parse", "--git-dir"]).is_err();
     let ignora = d.join(".gitignore");
     let sin_ignorar = !ignora.exists();
@@ -359,7 +361,7 @@ impl Corrida {
 
     pub fn crear(proyecto: &Path, datos: &Path, motor: Arc<dyn Motor>, avisar: Aviso) -> Result<Arc<Self>, String> {
         if !proyecto.is_dir() { return Err("La carpeta del proyecto ya no existe.".into()); }
-        let m = Mision { id: milis().to_string(), objetivo: String::new(), fotos: vec![], encargos: vec![], repo: proyecto.display().to_string(), rama: String::new(), worktree: None, base: String::new(),
+        let m = Mision { id: milis().to_string(), objetivo: String::new(), fotos: vec![], encargos: vec![], repo: sistema::texto(proyecto), rama: String::new(), worktree: None, base: String::new(),
             estado: Estado::Espera, t: 0.0, hay_cambios: false, observaciones: false, roles: vec![], notas: vec![], pases: vec![], mensajes: vec![],
             acciones: vec![], sesion: None, sesion_de: String::new(), sesion_director: None, guardado: false, pr: None, subido: false, actualizada: milis(), proyecto: Proyecto::default(), entrevista: false, plan: None, sin_mios: false, como_abrir: None, relevos: vec![], guia: String::new() };
         Ok(Self::cargar(m, datos, motor, avisar))
@@ -383,17 +385,17 @@ impl Corrida {
     fn pedidos(&self, texto: String) -> (String, Vec<String>) {
         let limpia = |l: &str| l.trim().trim_start_matches(['-', '*', ' ']).to_string();
         if !texto.lines().any(|l| limpia(l).starts_with("Acceso:")) { return (texto, vec![]); }
-        let casa = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let casa = sistema::casa().unwrap_or_default();
         let (repo, carpetas) = { let m = self.mision.lock().unwrap(); (m.repo.clone(), m.proyecto.carpetas.clone()) };
-        let visibles: Vec<PathBuf> = std::iter::once(&repo).chain(&carpetas).filter_map(|d| Path::new(d).canonicalize().ok()).collect();
+        let visibles: Vec<PathBuf> = std::iter::once(&repo).chain(&carpetas).filter_map(|d| sistema::real(Path::new(d)).ok()).collect();
         let (mut queda, mut v) = (vec![], vec![]);
         for l in texto.lines() {
-            let Some(r) = limpia(l).strip_prefix("Acceso:").map(|r| r.trim_matches(|c: char| c.is_whitespace() || "*`«».".contains(c)).to_string()).filter(|r| r.starts_with('/') || r.starts_with("~/")) else { queda.push(l.to_string()); continue };
+            let Some(r) = limpia(l).strip_prefix("Acceso:").map(|r| r.trim_matches(|c: char| c.is_whitespace() || "*`«».".contains(c)).to_string()).filter(|r| sistema::completa(r) || r.starts_with("~/")) else { queda.push(l.to_string()); continue };
             let d = r.strip_prefix("~/").map_or_else(|| PathBuf::from(&r), |x| casa.join(x));
             let d = if d.is_file() { d.parent().unwrap_or(&d).to_path_buf() } else { d };
             match crate::archivos::compartible(&d.display().to_string(), &casa, &self.datos) {
                 Ok(d) if visibles.iter().any(|v| d.starts_with(v)) => {}
-                Ok(d) => { let d = d.display().to_string(); if !v.contains(&d) && v.len() < 4 { v.push(d); } }
+                Ok(d) => { let d = sistema::texto(&d); if !v.contains(&d) && v.len() < 4 { v.push(d); } }
                 Err(e) => queda.push(format!("Pidió ver `{r}`. {e}")),
             }
         }
@@ -552,7 +554,7 @@ impl Corrida {
         let acceso = if fuera.is_empty() { String::new() } else { format!(" También estas, solo para leer: {}.", fuera.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")) };
         extra.extend(fuera);
         // Para comprobar cómo funciona una biblioteca en vez de recordarlo.
-        let bibliotecas = (matches!(rol.tipo, Tipo::Control) && etiqueta != ELEGIR || rol.tipo.edita()).then(|| std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cargo")))).flatten().map(|d| d.join("registry/src")).filter(|d| d.is_dir() && dir.join("Cargo.toml").is_file());
+        let bibliotecas = (matches!(rol.tipo, Tipo::Control) && etiqueta != ELEGIR || rol.tipo.edita()).then(|| std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| Some(sistema::casa()?.join(".cargo")))).flatten().map(|d| d.join("registry/src")).filter(|d| d.is_dir() && dir.join("Cargo.toml").is_file());
         let acceso = match &bibliotecas { Some(d) => format!("{acceso} El código de las dependencias de Rust está en {}, solo para leer.", d.display()), None => acceso };
         extra.extend(bibliotecas);
         let archivos = if aislado || rol.tipo == Tipo::Tutor || etiqueta == ELEGIR || (etiqueta == "Corregir" && reanudar.is_some()) { vec![] } else { self.adjuntados(&m, reanudar.is_some(), false) };
@@ -684,16 +686,16 @@ impl Corrida {
         let mut prompt = format!("Trabajas dentro de NexoADE {}, una app de escritorio. Eres {} y este es el chat general: aquí eres un asistente para cualquier cosa que la persona necesite, como conversar, resolver dudas, escribir, estudiar, ordenar ideas, planificar o ayudarla con sus archivos y su computador. No hay un proyecto abierto. Responde en su idioma, natural y directo, con el largo que pida la pregunta. No lleves la conversación hacia el computador ni hacia programar si no viene al caso. {}\n\n\
 Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comandos ni ver la pantalla por tu cuenta, y de sus archivos solo ves los que adjunta. Solo si lo que pide necesita mirar o cambiar algo en su computador, pon el comando en «orden». {modo} Una propuesta por respuesta. Para eso:\n\
 - Si algo falla, primero averigua la causa con comandos que solo miran, y recién después propone el arreglo. Junta varias consultas en un mismo comando si sirven para lo mismo.\n\
-- Corre con `sh` en su carpeta personal, con sus permisos, y nadie puede responder preguntas: usa opciones como `-y` o `--no-pager`. Si necesita ser administrador, usa `pkexec`, que muestra una ventana para la clave; `sudo` no funciona. Para abrir un programa que queda abierto usa `setsid -f`.\n\
+- {}\n\
 - Elige lo más acotado y reversible. Antes de cambiar un archivo de configuración, haz una copia al lado. No borres datos personales ni formatees; si de verdad hiciera falta, explica el riesgo y qué se pierde.\n\
 - La salida se te envía a ti: no muestres claves, tokens ni archivos privados.\n\
 - Si lo que pide es programar en un proyecto, dile que lo abra en su propia pestaña, donde trabaja el equipo completo.\n\
-- No digas que algo quedó arreglado hasta que una salida o la persona lo confirme.\n\n{}", crate::version::ACTUAL, director.nombre, general::sistema(), conversacion(&m, &director.id));
+- No digas que algo quedó arreglado hasta que una salida o la persona lo confirme.\n\n{}", crate::version::ACTUAL, director.nombre, general::sistema(), general::COMO_CORRE, conversacion(&m, &director.id));
         let correr = |orden: &str| -> Result<String, Corte> {
             // Antes de `cambiar`, que ya tiene tomado el chat.
             let nota = if self.sin_preguntar() { "Ejecutar el comando" } else { "Ejecutar lo que aprobaste" };
             self.cambiar(|m| { m.notas.push(Nota { rol: director.id.clone(), inicio: m.t, fin: None, texto: nota.into() }); m.acciones.push(Accion { t: m.t, rol: director.id.clone(), texto: format!("Ejecuta `{}`", crate::motor::corto(orden)) }); });
-            let casa = PathBuf::from(std::env::var_os("HOME").ok_or_else(|| "Falta HOME.".to_string())?);
+            let casa = sistema::casa().ok_or_else(|| "No se encontró tu carpeta personal.".to_string())?;
             let r = general::correr(orden, &casa, &self.datos.join(format!("orden-{}.log", m.id)), control);
             self.cambiar(|m| { let t = m.t; m.notas.iter_mut().filter(|n| n.fin.is_none()).for_each(|n| n.fin = Some(t)); });
             let (fin, salida) = match r { Ok((c, s)) => (match c { _ if control.cancelado() => "Se detuvo antes de terminar.".into(), Some(0) => "Terminó bien.".into(), Some(c) => format!("Terminó con el código {c}."), None => "Se cerró de forma inesperada.".to_string() }, s), Err(e) => (e, String::new()) };
@@ -1136,7 +1138,8 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         let sufijo = milis().to_string();
         let wt = self.datos.join("worktrees").join(format!("{}-{sufijo}", m.id));
         std::fs::create_dir_all(wt.parent().unwrap()).map_err(|e| e.to_string())?;
-        let wt = wt.to_str().ok_or("La ruta de datos no es válida.")?.to_string();
+        wt.to_str().ok_or("La ruta de datos no es válida.")?;
+        let wt = sistema::texto(&wt);
         let previa = rama_previa(&m, &head);
         let sigue = previa.is_some();
         let (rama, base) = match previa {
@@ -1164,7 +1167,7 @@ Casi todo se responde conversando, sin ejecutar nada. No puedes ejecutar comando
         let aparte = indice.with_file_name(format!("nexoade-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         // Git compara la fecha del índice para notar ediciones hechas en el mismo instante, así que la copia la conserva.
         std::fs::copy(&indice, &aparte).and_then(|_| std::fs::File::options().write(true).open(&aparte)?.set_modified(indice.metadata()?.modified()?)).map_err(|e| format!("No se pudieron leer los cambios: {e}"))?;
-        let git = |a: &[&str]| { let o = Command::new("git").arg("-C").arg(d).args(["-c", "core.quotePath=false"]).args(a).env("GIT_INDEX_FILE", &aparte).output().map_err(|e| e.to_string())?; if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) } };
+        let git = |a: &[&str]| { let o = sistema::programa("git").arg("-C").arg(d).args(LARGAS).args(["-c", "core.quotePath=false"]).args(a).env("GIT_INDEX_FILE", &aparte).output().map_err(|e| e.to_string())?; if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) } };
         let r = git(&["add", "-A"]).and_then(|_| git(&["diff", "--no-ext-diff", "--no-color", "--no-renames", "--cached", &m.base]));
         let _ = std::fs::remove_file(&aparte);
         r
@@ -1252,21 +1255,21 @@ fn contexto_app(m: &Mision, rol: &Rol, dir: &Path) -> String {
     let lugar = if en_copia { format!("una copia de trabajo del proyecto, en la rama `{}`. El original de la persona está en {}: es normal que no lo toques", m.rama, m.repo) }
         else if rol.tipo.edita() { "la carpeta del proyecto".into() }
         else { "la carpeta de la persona, donde solo puedes leer. Quienes programan trabajan en una copia aparte, para no dañar la suya".into() };
-    let comprueba = match m.proyecto.verificar.trim() { "" => "puede correr un comando tras cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. Este proyecto aún no tiene uno: se activa en las opciones del proyecto, en «Revisión y fotos»".to_string(), v => format!("corre `{v}` tras cada cambio y devuelve el trabajo si falla") };
+    let comprueba = match m.proyecto.verificar.trim() { _ if !sistema::CON_CAJA => "todavía no está disponible en Windows. Si hace falta correr las pruebas, propón el comando en un bloque, como se explica más abajo".to_string(), "" => "puede correr un comando tras cada cambio, como las pruebas o la compilación, y devolver el trabajo si falla. Este proyecto aún no tiene uno: se activa en las opciones del proyecto, en «Revisión y fotos»".to_string(), v => format!("corre `{v}` tras cada cambio y devuelve el trabajo si falla") };
     let pueden: Vec<&str> = m.roles.iter().filter(|r| r.activo && r.tipo.edita() && crate::motor::ejecuta(&r.motor)).map(|r| r.nombre.as_str()).collect();
     let comandos = if pueden.is_empty() { "con los modelos de hoy, nadie del equipo los ejecuta; lo hace la app al comprobar".to_string() } else { format!("{} puede ejecutarlos dentro de una caja, por ejemplo para compilar o correr pruebas, sin abrir ventanas en la pantalla de la persona. Los demás solo leen", pueden.join(" y ")) };
     let donde = if m.worktree.is_some() { "la copia de trabajo" } else { "la carpeta del proyecto" };
-    let fotos = if m.proyecto.con_fotos() { "fotografía la app web tras cada cambio, si está en el equipo" } else { "no participa en este proyecto, aunque la persona lo tenga en su equipo: solo sirve para apps web y necesita un comando y una dirección en «Revisión y fotos»" };
+    let fotos = if !sistema::CON_CAJA { "todavía no está disponible en Windows" } else if m.proyecto.con_fotos() { "fotografía la app web tras cada cambio, si está en el equipo" } else { "no participa en este proyecto, aunque la persona lo tenga en su equipo: solo sirve para apps web y necesita un comando y una dirección en «Revisión y fotos»" };
     let boton = if m.hay_cambios { "es un botón que la persona ve encima del cuadro de mensaje, junto a «Guardar en rama». Usa la copia, con los cambios del equipo." } else { "es un botón que la persona ve debajo del cuadro de mensaje, junto a «Terminal». Como no hay cambios sin guardar, usa su propia carpeta; cuando los haya, usará la copia." };
     let abre = match m.proyecto.probar.trim() { "" => String::new(), v => format!("Hoy la abre con `{v}`.") };
     format!("Dónde estás: trabajas dentro de NexoADE {}, una app de escritorio donde una persona dirige un equipo de agentes desde un chat. Tú eres {}. Equipo activo: {equipo}. Estás en {}, {lugar}.\n\nLo que hace la app, para que nadie lo haga a mano:\n\
 - Comprobar: {comprueba}.\n\
 - Poner al día la copia: recibe sola los commits nuevos de la persona al empezar cada mensaje. Si ella tiene cambios sin commit, le ofrece guardarlos con un botón.\n\
 - «Probar»: {boton} Abre la app real en la sesión de la persona y anota en el chat sus errores y los procesos que quedaron abiertos al cerrarla. Ella la usa, porque ningún agente ve la pantalla ni maneja el mouse o un mando. Una advertencia en su registro no es la causa de un problema solo por aparecer ahí. Que abra y cierre sin errores no prueba que se haya visto ni que funcione: no lo des por comprobado hasta que ella lo diga. {abre} Para decir con qué comando se abre, o corregirlo, el Director o quien programa agrega al final de su respuesta una línea aparte con «Probar: » y el comando completo: el botón lo toma de ahí y la persona no tiene que escribirlo. Corre en una copia limpia, desde la carpeta principal, así que incluye instalar las dependencias, por ejemplo `bun install && bun run dev`. No agregues esperas ni `xdg-open`: si la app escribe su dirección local, NexoADE abre el navegador.\n\
-- Comandos: {comandos}. Si la persona tiene que ejecutar uno, el Director o quien programa lo escribe completo en un bloque ```bash aparte, sin `$` ni la salida esperada: bajo el bloque ella elige si lo ejecuta NexoADE, que deja el resultado en el chat, o ella misma en la terminal que tiene dentro de NexoADE. Parte en {donde}, así que no uses `cd` para llegar ahí. No sirve para respuestas interactivas. Usa esos bloques solo para lo que ella deba ejecutar.\n\
+- Comandos: {comandos}. Si la persona tiene que ejecutar uno, el Director o quien programa lo escribe completo en un bloque ```bash aparte, sin `$` ni la salida esperada: bajo el bloque ella elige si lo ejecuta NexoADE, que deja el resultado en el chat, o ella misma en la terminal que tiene dentro de NexoADE. Parte en {donde}, así que no uses `cd` para llegar ahí. No sirve para respuestas interactivas.{} Usa esos bloques solo para lo que ella deba ejecutar.\n\
 - Fotos: el Probador {fotos}.\n\
 - «Guardar en rama»: hace el commit. «Crear PR»: sube la rama a GitHub.\n\n\
-Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display())
+Que no tengas terminal o no veas la pantalla es parte del diseño, no una falla: no lo presentes como un problema ni pidas que lo cambien. Si algo de esta lista resuelve lo que falta, nombra ese botón en vez de mandar a la persona a la terminal. Lo que sigue sin poder comprobarse, dilo una vez y en concreto. Esto describe la app de hoy y manda sobre lo que se haya dicho antes en la conversación.", crate::version::ACTUAL, rol.nombre, dir.display(), if cfg!(windows) { " La persona usa Windows: aunque el bloque diga bash, los comandos corren con `cmd.exe`, así que escríbelos para él, incluido el de «Probar»." } else { "" })
 }
 
 fn recorte_final(t: &str, max: usize) -> &str { let mut i = t.len().saturating_sub(max); while !t.is_char_boundary(i) { i += 1; } &t[i..] }
@@ -1704,7 +1707,7 @@ mod pruebas {
         let gancho = repo.join(".git/hooks/pre-commit");
         std::fs::create_dir_all(gancho.parent().unwrap()).unwrap();
         std::fs::write(&gancho, "#!/bin/sh\necho no pasa >&2; exit 1\n").unwrap();
-        std::fs::set_permissions(&gancho, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        #[cfg(unix)] std::fs::set_permissions(&gancho, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         assert!(c.guardar_mios("Lo mío").unwrap_err().contains("no pasa"));
         assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]).unwrap(), "");
         std::fs::remove_file(gancho).unwrap();
@@ -1770,7 +1773,7 @@ mod pruebas {
         let otra = repo.parent().unwrap().parent().unwrap().join(format!("nexoade-otra-{}", std::process::id())).join("notas del curso");
         std::fs::create_dir_all(&otra).unwrap();
         std::fs::write(otra.join("a.md"), "x").unwrap();
-        let (o, real) = (otra.display().to_string(), otra.canonicalize().unwrap().display().to_string());
+        let (o, real) = (otra.display().to_string(), sistema::texto(&sistema::real(&otra).unwrap()));
         // Un archivo pide su carpeta, y la misma carpeta se pide una vez.
         assert_eq!(c.pedidos(format!("Me faltan tus notas.\n\n- **Acceso:** `{o}/a.md`\nAcceso: {o}")), ("Me faltan tus notas.".into(), vec![real.clone()]));
         assert_eq!(c.pedidos("Sin pedidos.\nAcceso: denegado".into()), ("Sin pedidos.\nAcceso: denegado".into(), vec![]));

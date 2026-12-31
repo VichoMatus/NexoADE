@@ -5,7 +5,7 @@ use crate::motor::{en_path, matar, Control};
 use crate::nucleo::git;
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::os::unix::process::CommandExt;
+use crate::sistema::{self, Aparte};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -34,7 +34,8 @@ pub fn preparar_caches(casa: &Path) {
 
 /// El comando que mejor comprueba este proyecto, según sus archivos.
 pub fn sugerir(dir: &Path) -> Option<String> {
-    let casa = PathBuf::from(std::env::var_os("HOME")?);
+    if !sistema::CON_CAJA { return None; }
+    let casa = sistema::casa()?;
     let (programa, orden) = comando(dir)?;
     instalado(programa, &casa).then_some(orden)
 }
@@ -99,17 +100,18 @@ pub fn sueltos(dir: &Path) -> BTreeSet<PathBuf> { git(dir, &["ls-files", "-z", "
 /// Algunos contenedores, como el que compila en GitHub, no permiten abrir cajas.
 #[cfg(test)]
 pub fn sin_cajas() -> bool {
-    let no = !Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"]).status().is_ok_and(|e| e.success());
+    let no = !sistema::CON_CAJA || !Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"]).status().is_ok_and(|e| e.success());
     if no { eprintln!("AVISO: este sistema no permite abrir cajas con bwrap, así que esta prueba se salta."); }
     no
 }
 
 /// Un error significa que no se pudo comprobar, no que el cambio esté malo.
 pub fn correr(orden: &str, dir: &Path, repo: &Path, datos: &Path, control: &Control) -> Result<Resultado, String> {
+    if !sistema::CON_CAJA { return Err(sistema::SIN_CAJA.into()); }
     if en_path("bwrap").is_none() { return Err("Falta el programa bwrap, que NexoADE usa para correr la verificación sin riesgo.".into()); }
-    let casa = PathBuf::from(std::env::var_os("HOME").ok_or("Falta HOME.")?);
+    let casa = sistema::casa().ok_or("No se encontró tu carpeta personal.")?;
     let antes = sueltos(dir);
-    let mut h = caja(dir, repo, datos, &casa).args(["sh", "-c", &format!("exec 2>&1\n{orden}")]).process_group(0)
+    let mut h = caja(dir, repo, datos, &casa).args(["sh", "-c", &format!("exec 2>&1\n{orden}")]).aparte()
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("No se pudo abrir bwrap: {e}"))?;
     let (mut salida, mut errores) = (h.stdout.take().unwrap(), h.stderr.take().unwrap());
     let h = control.registrar(h);
