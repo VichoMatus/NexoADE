@@ -1861,6 +1861,7 @@ mod pruebas {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    const SALE_CON_4: &str = if cfg!(windows) { "echo hola&exit 4" } else { "echo hola; exit 4" };
     /// Propone un comando y, cuando recibe su salida, responde con ella.
     struct Tecnico;
     impl Motor for Tecnico {
@@ -1868,7 +1869,7 @@ mod pruebas {
             assert!(p.rol.tipo == Tipo::Director && p.prompt.contains("chat general") && p.prompt.contains("Sistema: ") && !p.prompt.contains("carpeta del proyecto"));
             let salida = p.prompt.split("<salida>\n").skip(1).last().map(|s| s.split("\n</salida>").next().unwrap().to_string());
             if p.prompt.contains("te dio permiso") || p.prompt.starts_with("NexoADE ejecutó") { let n: usize = salida.as_deref().and_then(|s| s.trim().parse().ok()).unwrap_or(0); let tope = if p.prompt.contains("sin fin") || n > 3 { 99 } else { 3 }; return Ok(Respuesta { sesion: None, datos: Some(json!({"respuesta": format!("Voy en {n}"), "orden": if n < tope { format!("echo {}", n + 1) } else { String::new() }, "para": ""})), ..Default::default() }); }
-            let orden = if p.prompt.contains("raro") { "ls \u{202e}x" } else if salida.is_some() { "" } else { "echo hola; exit 4" };
+            let orden = if p.prompt.contains("raro") { "ls \u{202e}x" } else if salida.is_some() { "" } else { SALE_CON_4 };
             Ok(Respuesta { sesion: Some("d".into()), datos: Some(json!({"respuesta": salida.map_or("Miremos".into(), |s| format!("Salió {s}")), "orden": orden, "para": "Solo mira"})), ..Default::default() })
         }
     }
@@ -1879,16 +1880,16 @@ mod pruebas {
         std::fs::create_dir_all(general::carpeta(&d)).unwrap();
         let c = Corrida::crear(&general::carpeta(&d), &d, Arc::new(Tecnico), Arc::new(|_| ())).unwrap();
         let m = decirle(&c, "No tengo sonido");
-        assert_eq!(m.mensajes.last().unwrap().orden.as_ref().unwrap().orden, "echo hola; exit 4");
+        assert_eq!(m.mensajes.last().unwrap().orden.as_ref().unwrap().orden, SALE_CON_4);
         assert!(m.mensajes.len() == 2 && m.roles.iter().all(|r| r.tipo.en_general()), "nada corre solo ni participa quien programa");
         assert!(c.aprobar("otra cosa").is_err());
         // Escribir que sí no aprueba nada: solo el botón.
         assert!(!decirle(&c, "Sí, ejecútalo").mensajes.iter().any(|x| x.rol == "nexoade"));
-        c.aprobar("echo hola; exit 4").unwrap();
+        c.aprobar(SALE_CON_4).unwrap();
         let m = decirle(&c, "Ejecútalo.");
         let n = m.mensajes.len();
         assert_eq!((m.mensajes[n - 2].texto.as_str(), m.mensajes[n - 1].texto.as_str()), ("Terminó con el código 4.\n```\nhola\n```", "Salió hola"));
-        assert!(m.mensajes[n - 1].orden.is_none() && m.notas.iter().all(|x| x.fin.is_some()) && c.aprobar("echo hola; exit 4").is_err(), "una propuesta vieja no se puede repetir");
+        assert!(m.mensajes[n - 1].orden.is_none() && m.notas.iter().all(|x| x.fin.is_some()) && c.aprobar(SALE_CON_4).is_err(), "una propuesta vieja no se puede repetir");
         let m = decirle(&c, "Algo raro");
         assert!(m.mensajes.last().unwrap().orden.is_none() && m.mensajes.last().unwrap().texto.contains("invisibles"));
         // Con permiso para todo encadena los comandos hasta terminar, y se puede volver a preguntar.

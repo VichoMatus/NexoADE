@@ -142,7 +142,7 @@ mod pty {
     use std::ptr::{null, null_mut};
     use std::sync::{Arc, Mutex};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::{Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON}, Pipes::CreatePipe, Threading::*};
+    use windows_sys::Win32::System::{Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, SetConsoleCtrlHandler, COORD, HPCON}, Pipes::CreatePipe, Threading::*};
 
     /// La consola de Windows. Se cierra una sola vez: al terminar el shell o al cerrar el panel.
     struct Pantalla(Mutex<Option<HPCON>>);
@@ -172,6 +172,8 @@ mod pty {
             // Con barras normales, el shell mostraría una ruta que Windows no escribe así.
             let dir = ancho(dir.to_string_lossy().replace('/', "\\").as_ref());
             let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            // Si NexoADE se abrió en su propio grupo, como al actualizarse, el shell heredaría ignorar Ctrl+C.
+            unsafe { SetConsoleCtrlHandler(None, 0); }
             // SAFETY: la lista de atributos vive hasta después de crear el proceso, y todos los textos terminan en cero.
             let creado = unsafe {
                 let mut largo = 0;
@@ -273,7 +275,7 @@ mod pruebas {
         escribir(n, "set /a 1000+234\r").unwrap();
         hasta("1234");
         medir(n, 60, 20);
-        let espera = |si: bool| { for _ in 0..200 { if ocupada(n) == si { return; } std::thread::sleep(Duration::from_millis(50)); } panic!("ocupada debía ser {si}") };
+        let espera = |si: bool| { for _ in 0..200 { if ocupada(n) == si { return; } std::thread::sleep(Duration::from_millis(50)); } panic!("ocupada debía ser {si}: {:?} {:?}", crate::sistema::procesos().iter().filter(|p| p.2.to_lowercase().contains("cmd") || p.2.to_lowercase().contains("ping")).collect::<Vec<_>>(), r.try_iter().map(|a| if let Aviso::Texto(b) = a { String::from_utf8_lossy(&b).into_owned() } else { "FIN".into() }).collect::<String>()) };
         espera(false);
         escribir(n, "ping -n 60 127.0.0.1\r").unwrap();
         espera(true);

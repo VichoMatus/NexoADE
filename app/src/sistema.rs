@@ -67,9 +67,14 @@ pub fn orden(o: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let cmd = std::env::var_os("SystemRoot").map(|r| Path::new(&r).join("System32").join("cmd.exe")).unwrap_or_else(|| "cmd.exe".into());
-        let mut c = Command::new(cmd);
-        c.args(["/D", "/S", "/C"]).raw_arg(format!("\"chcp 65001>nul&{}\"", en_una_linea(o))).creation_flags(SIN_VENTANA);
+        // Con la ruta completa: `cmd` busca primero en la carpeta donde está, que es la del proyecto.
+        let de = |n: &str| Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32").join(n);
+        let (cmd, chcp) = (de("cmd.exe"), de("chcp.com"));
+        let mut c = Command::new(&cmd);
+        // `cmd` elige cómo escribe las tildes al abrirse, así que el comando corre en uno segundo, ya en UTF-8.
+        // Le llega por una variable con `!`, que se reemplaza después de leer la línea: el primero no interpreta sus símbolos.
+        c.env("NEXOADE_ORDEN", en_una_linea(o)).creation_flags(SIN_VENTANA)
+            .raw_arg(format!("/D /V:ON /S /C \"\"{}\" 65001>nul&\"{}\" /D /V:OFF /S /C \"!NEXOADE_ORDEN!\"\"", chcp.display(), cmd.display()));
         c
     }
     #[cfg(not(windows))]
