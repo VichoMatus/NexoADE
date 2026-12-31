@@ -432,7 +432,7 @@ button.enlace{display:inline;padding:0;border-radius:3px;text-align:left;overflo
 
 /* Carpetas del proyecto */
 .carpetas{list-style:none;margin:0;padding:0}.carpetas:not(:empty){margin-bottom:8px}
-.carpetas li{display:flex;align-items:center;gap:9px}.carpetas li>svg{flex:none;color:var(--tenue)}.carpetas span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.carpetas li{display:flex;align-items:center;gap:9px}.carpetas select{flex:none;color:var(--medio)}.carpetas li>svg{flex:none;color:var(--tenue)}.carpetas span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Uso */
 #pantalla h2{font-size:17px;margin:28px 0 4px}
@@ -659,3 +659,4 @@ progress{width:100%;height:6px;accent-color:var(--c-azul)}progress[hidden]{displ
 /* Si las pestañas no caben, se achican antes de tener que deslizarlas. */
 .vistas.cabeza{container-type:inline-size;overflow-x:auto;scrollbar-width:none}@container(max-width:430px){.vistas.cabeza>button{padding-inline:6px;font-size:13px}}
 .ref.actual{flex:none;max-width:130px}
+.carpetas li+li{margin-top:6px}

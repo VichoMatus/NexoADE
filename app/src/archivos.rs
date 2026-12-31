@@ -94,12 +94,45 @@ pub fn guardar_texto(raiz: &Path, ruta: &str, texto: &str, antes: Option<&str>) 
 /// Carpeta de fuera del proyecto que se puede compartir con los agentes, en solo lectura.
 pub fn compartible(ruta: &str, casa: &Path, datos: &Path) -> Result<PathBuf, String> {
     let d = sistema::real(Path::new(ruta)).ok().filter(|d| d.is_dir()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
+    limites(d, casa, datos)
+}
+/// Igual, para una carpeta donde el equipo escribirá. Puede no existir todavía: se crea si la persona acepta.
+pub fn editable(ruta: &str, casa: &Path, datos: &Path, repo: &Path) -> Result<PathBuf, String> {
+    let r = Path::new(ruta);
+    if !r.is_absolute() || r.components().any(|c| matches!(c, Component::ParentDir)) || r.components().any(|c| matches!(c, Component::Normal(n) if sistema::enganoso(&n.to_string_lossy()) || n.eq_ignore_ascii_case(".git"))) { return Err(format!("{ruta} no es una carpeta válida.")); }
+    // Un enlace roto también cuenta como que existe: así no se crea nada donde apunte.
+    let hay = r.ancestors().find(|a| a.symlink_metadata().is_ok()).ok_or_else(|| format!("No existe la carpeta {ruta}."))?;
+    let base = sistema::real(hay).ok().filter(|d| d.is_dir()).ok_or_else(|| format!("{} no es una carpeta.", hay.display()))?;
+    let resto = r.strip_prefix(hay).unwrap_or(Path::new(""));
+    let d = limites(if resto.as_os_str().is_empty() { base } else { base.join(resto) }, casa, datos)?;
+    let repo = sistema::real(repo).unwrap_or(repo.into());
+    if repo.starts_with(&d) || d.starts_with(&repo) { return Err("Esa carpeta toca el proyecto original, y el equipo solo lo cambia en su copia para no dañar el tuyo.".into()); }
+    Ok(d)
+}
+/// Tamaño y fecha de cada archivo, para saber después cuáles cambiaron. Sin lo que se descarga o se genera, y hasta un máximo.
+pub fn huellas(dirs: &[PathBuf]) -> std::collections::BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)> {
+    let (mut v, mut faltan) = (std::collections::BTreeMap::new(), dirs.to_vec());
+    while let Some(d) = faltan.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() { if ![".git", "node_modules", "target", ".cache", "__pycache__"].iter().any(|x| e.file_name() == *x) { faltan.push(e.path()); } }
+            else if m.is_file() { v.insert(e.path(), (m.len(), m.modified().ok())); if v.len() >= 20_000 { return v; } }
+        }
+    }
+    v
+}
+/// Lo que una carpeta nunca debe ser para compartirse: demasiado amplia, o donde suele haber claves.
+fn limites(d: PathBuf, casa: &Path, datos: &Path) -> Result<PathBuf, String> {
     let casa = sistema::real(&casa).unwrap_or(casa.into());
     if casa.starts_with(&d) || datos.starts_with(&d) || d.starts_with(datos) || d.components().count() < 3 { return Err("Esa carpeta es demasiado amplia para compartirla. Elige una más específica.".into()); }
-    const PRIVADAS: [&str; 13] = ["AppData", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".mozilla", ".config"];
+    const PRIVADAS: [&str; 13] = [".password-store", "AppData", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".claude", ".codex", ".gemini", ".copilot", ".mozilla"];
+    // Dentro de .config se comparte la carpeta de un programa, no todas, y nunca las de estos: guardan sesiones o claves.
+    const CON_CLAVES: [&str; 32] = ["gh", "gh-copilot", "github-copilot", "glab-cli", "hub", "git", "gcloud", "rclone", "op", "1password", "bitwarden", "keepassxc", "chromium", "google-chrome", "bravesoftware", "microsoft-edge", "vivaldi", "opera", "mozilla", "claude", "codex", "opencode", "discord", "slack", "signal", "telegram-desktop", "sops", "age", "containers", "doctl", "netlify", "stripe"];
     if let Ok(r) = d.strip_prefix(&casa) {
         let primera = r.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
-        if PRIVADAS.contains(&primera.as_str()) || r.starts_with(".local/share/keyrings") { return Err("Esa carpeta puede guardar claves o sesiones, así que NexoADE no la comparte. Copia al proyecto lo que necesites.".into()); }
+        let en_config = r.strip_prefix(".config").ok().map(|x| x.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).unwrap_or_default());
+        if en_config.as_deref() == Some("") { return Err("Esa carpeta es demasiado amplia para compartirla. Elige la de un solo programa.".into()); }
+        if PRIVADAS.contains(&primera.as_str()) || en_config.is_some_and(|c| CON_CLAVES.iter().any(|x| c.starts_with(x) && (x.len() > 4 || c == *x))) || r.starts_with(".local/share/keyrings") { return Err("Esa carpeta puede guardar claves o sesiones, así que NexoADE no la comparte. Copia al proyecto lo que necesites.".into()); }
     }
     Ok(d)
 }
@@ -309,6 +342,16 @@ mod pruebas {
         assert!(c("notas").is_ok() && c(".t3").is_ok());
         for mala in ["", ".ssh", ".local", ".local/share/app/x", "no-existe"] { assert!(c(mala).is_err(), "{mala}"); }
         assert!(compartible("/", &casa, &datos).is_err());
+        // De .config se comparte la carpeta de un programa, salvo que guarde claves.
+        for x in ["niri", "gh", "google-chrome-beta", "ghostty"] { std::fs::create_dir_all(casa.join(".config").join(x)).unwrap(); }
+        assert!(c(".config/niri").is_ok() && c(".config/ghostty").is_ok());
+        for mala in [".config", ".config/gh", ".config/google-chrome-beta"] { assert!(c(mala).is_err(), "{mala}"); }
+        // Para escribir puede no existir, pero no toca el proyecto ni lo privado, y no se sale con «..» ni con enlaces rotos.
+        let e = |r: &str| editable(&casa.join(r).display().to_string(), &casa, &datos, &proyecto);
+        assert!(e("notas").is_ok() && e("nueva/dos").is_ok_and(|d| !d.exists()));
+        for mala in ["", ".ssh/x", "notas/../.ssh", ".local/share/app/x"] { assert!(e(mala).is_err(), "{mala}"); }
+        for d in [proyecto.clone(), proyecto.join("src"), proyecto.parent().unwrap().into()] { assert!(editable(&d.display().to_string(), &casa, &datos, &proyecto).is_err(), "{d:?}"); }
+        #[cfg(unix)] { std::os::unix::fs::symlink(casa.join("nada"), casa.join("roto")).unwrap(); assert!(e("roto/x").is_err()); }
         let texto = format!("Lee ~/notas/a/x.md, `~/suelto.md` y {}/y.md. No existe /ponytail ni ~/nada, y mira ~/notas/a/x.md", proyecto.display());
         let f = fuera(&texto, &casa, &datos, &[proyecto.clone()]);
         assert_eq!(f.iter().map(|x| (x.ruta.as_str(), x.carpeta.is_some())).collect::<Vec<_>>(), [("~/notas/a/x.md", true), ("~/suelto.md", false)]);

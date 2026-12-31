@@ -309,6 +309,7 @@ fn enviar(h: AppHandle, app: State<App>, id: Option<String>, proyecto: String, t
     // Se comprueban de nuevo: el archivo de ajustes pudo cambiar por fuera. Las que ya no están se ignoran.
     if !sistema::CON_CAJA { config.verificar.clear(); }
     config.carpetas = config.carpetas.iter().filter(|d| Path::new(d).is_dir()).map(|d| archivos::compartible(d, &casa, &app.datos).map(|d| sistema::texto(&d))).collect::<Result<_, _>>()?;
+    config.escribir = config.escribir.iter().filter(|d| Path::new(d).is_dir()).filter_map(|d| archivos::editable(d, &casa, &app.datos, Path::new(&proyecto)).ok()).map(|d| sistema::texto(&d)).filter(|d| config.carpetas.contains(d)).collect();
     if imagenes.len() > nucleo::MAX_ADJUNTOS { return Err(format!("Puedes adjuntar hasta {} archivos por mensaje.", nucleo::MAX_ADJUNTOS)); }
     for i in &imagenes { simple(i)?; }
     if !en_general { config.halladas = halladas(&h, &proyecto, &config.skills); }
@@ -478,24 +479,34 @@ fn conocidos(app: &App) -> Vec<String> {
     p.retain(|p| Path::new(p).is_dir());
     p
 }
-/// Comparte con el proyecto, solo para leer, una carpeta que un agente pidió en ese chat.
-fn permitir(h: &AppHandle, app: &App, id: &str, carpeta: &str) -> Result<(), String> {
+/// Comparte con el proyecto una carpeta que un agente pidió en ese chat. Para escribir, tiene que haberla pedido para eso.
+fn permitir(h: &AppHandle, app: &App, id: &str, carpeta: &str, cambiar: bool) -> Result<(), String> {
     let m = app.buscar(id)?.foto();
-    if !m.mensajes.iter().any(|x| x.acceso.iter().any(|a| a == carpeta)) { return Err("Nadie pidió esa carpeta en este chat.".into()); }
-    let d = archivos::compartible(carpeta, &h.path().home_dir().map_err(|e| e.to_string())?, &app.datos).map(|d| sistema::texto(&d))?;
+    if !m.mensajes.iter().any(|x| if cambiar { &x.escritura } else { &x.acceso }.iter().any(|a| a == carpeta)) { return Err("Nadie pidió esa carpeta en este chat.".into()); }
+    let casa = h.path().home_dir().map_err(|e| e.to_string())?;
+    if cambiar {
+        let d = archivos::editable(carpeta, &casa, &app.datos, Path::new(&m.repo))?;
+        std::fs::create_dir_all(&d).map_err(|e| format!("No se pudo crear {carpeta}: {e}"))?;
+        // Mejor saberlo ahora que cuando el equipo ya trabajó.
+        let f = d.join(format!(".nexoade-{}", std::process::id()));
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&f).map_err(|_| format!("Tu usuario no puede escribir en {carpeta}, así que el equipo tampoco. Si es del sistema, usa el chat general."))?;
+        let _ = std::fs::remove_file(f);
+    }
+    let d = archivos::compartible(carpeta, &casa, &app.datos).map(|d| sistema::texto(&d))?;
     let mut a = app.ajustes.lock().unwrap();
     let mut nuevos = a.clone();
     let p = nuevos.proyectos.entry(m.repo.clone()).or_default();
-    if !p.carpetas.contains(&d) { p.carpetas.push(d); }
-    let carpetas = p.carpetas.clone();
+    if !p.carpetas.contains(&d) { p.carpetas.push(d.clone()); }
+    if cambiar && !p.escribir.contains(&d) { p.escribir.push(d); }
+    let (carpetas, escriben) = (p.carpetas.clone(), p.escribir.clone());
     escribir(&app.datos.join("ajustes.json"), &nuevos).map_err(|e| e.to_string())?;
     *a = nuevos;
     drop(a);
-    let _ = h.emit("acceso", serde_json::json!({ "proyecto": m.repo, "carpetas": carpetas }));
+    let _ = h.emit("acceso", serde_json::json!({ "proyecto": m.repo, "carpetas": carpetas, "escribir": escriben }));
     Ok(())
 }
 #[tauri::command(async)]
-fn permitir_carpeta(h: AppHandle, app: State<App>, id: String, carpeta: String) -> Result<(), String> { permitir(&h, &app, &id, &carpeta) }
+fn permitir_carpeta(h: AppHandle, app: State<App>, id: String, carpeta: String, escribir: bool) -> Result<(), String> { permitir(&h, &app, &id, &carpeta, escribir) }
 
 /// Todo lo que un celular autorizado puede pedir. Lo que no está aquí, no se puede.
 fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<celular::Salida, String> {
@@ -506,7 +517,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
     match orden {
         "estado" => {
             let fotos: Vec<Mision> = app.misiones.lock().unwrap().values().map(|c| c.foto()).collect();
-            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "nombre": m.nombre, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || x.sin_commit > 0 || x.sin_git || x.orden.is_some()), "actualizada": m.actualizada,
+            let chats: Vec<_> = fotos.iter().map(|m| json!({ "id": m.id, "objetivo": m.objetivo, "nombre": m.nombre, "repo": m.repo, "estado": m.estado, "hay_cambios": m.hay_cambios, "pide": m.mensajes.iter().rev().take_while(|x| x.rol != "yo").any(|x| !x.acceso.is_empty() || !x.escritura.is_empty() || x.sin_commit > 0 || x.sin_git || x.orden.is_some()), "actualizada": m.actualizada,
                 "vivos": m.notas.iter().filter(|n| n.fin.is_none()).filter_map(|n| m.roles.iter().find(|r| r.id == n.rol)).map(|r| json!({ "nombre": r.nombre, "color": r.color })).collect::<Vec<_>>() })).collect();
             let abierto = texto("abierto").and_then(|i| fotos.into_iter().find(|m| m.id == i)).map(|mut m| {
                 let sobran = m.acciones.len().saturating_sub(80);
@@ -527,7 +538,7 @@ fn desde_celular(h: &AppHandle, orden: &str, v: &serde_json::Value) -> Result<ce
         "guardar_mios" => guardar_mios(h.state(), id()?, texto("titulo").unwrap_or_default(), None, None).map(|_| celular::Salida::Json(json!(true))),
         "preparar_git" => preparar_git(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
         "seguir_sin_mios" => seguir_sin_mios(h.state(), id()?).map(|_| celular::Salida::Json(json!(true))),
-        "permitir_carpeta" => permitir(h, &app, &id()?, &texto("carpeta").unwrap_or_default()).map(|_| celular::Salida::Json(json!(true))),
+        "permitir_carpeta" => permitir(h, &app, &id()?, &texto("carpeta").unwrap_or_default(), v["escribir"] == true).map(|_| celular::Salida::Json(json!(true))),
         "detener" => { app.buscar(&id()?)?.detener(); Ok(celular::Salida::Json(json!(true))) }
         "imagen" => {
             let id = app.buscar(&id()?)?.foto().id;

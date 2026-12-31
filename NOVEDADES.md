@@ -2,6 +2,13 @@
 
 Lo que cambia en cada versión, escrito para quien usa la app. NexoADE muestra la sección correspondiente al actualizarse.
 
+## 0.20.1
+
+- **El equipo te pide el acceso que le falta:** si necesita leer o cambiar algo fuera del proyecto, aparece un botón para permitirlo y sigue desde ahí. También aparece cuando un agente choca con el límite y no lo pide.
+- **Puede escribir en otras carpetas, si tú quieres:** antes solo podía leerlas. Te muestra qué archivos cambió ahí y el equipo también los revisa. Ojo: en esas carpetas no hay copia, así que «Descartar» no deshace esos cambios.
+- **Configuración de tus programas:** puede pedirte una carpeta de `.config`, como la de tu escritorio. Las que suelen guardar claves o sesiones siguen bloqueadas.
+- En las opciones del proyecto, «Carpetas» muestra cuáles puede solo leer y cuáles puede cambiar.
+
 ## 0.20.0
 
 - **Cada chat se llama según su tema:** el Director le pone nombre en su primera respuesta, sin gastar otra consulta. Puedes cambiarlo con el lápiz, con doble clic o con F2. La lista ahora separa los chats por día. Los chats antiguos reciben su nombre con el próximo mensaje.

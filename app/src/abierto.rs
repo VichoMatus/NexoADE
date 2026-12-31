@@ -209,9 +209,10 @@ fn usar(p: &Pedido, nombre: &str, a: &Value, accion: &dyn Fn(String)) -> Result<
         }
         "reemplazar" | "escribir" if p.rol.tipo.edita() => {
             let r = campo("ruta")?;
-            let f = archivos::dentro(p.dir, r)?;
+            let raiz = p.escribe.iter().map(PathBuf::as_path).find(|e| Path::new(r).starts_with(e)).unwrap_or(p.dir);
+            let f = archivos::dentro(raiz, r)?;
             let (nuevo, hecho) = if nombre == "escribir" { (campo("contenido")?.to_string(), "Escribió") } else {
-                let (t, antes) = (archivos::leer(p.dir, r)?, campo("antes")?);
+                let (t, antes) = (archivos::leer(raiz, r)?, campo("antes")?);
                 match if antes.is_empty() { 0 } else { t.matches(antes).count() } {
                     1 => (t.replacen(antes, campo("despues")?, 1), "Editó"),
                     0 => return Err("Ese fragmento no aparece en el archivo. Léelo de nuevo y cópialo tal cual.".into()),
@@ -325,7 +326,7 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
         Ok((texto, usos))
     };
 
-    let mut texto = String::new();
+    let (mut texto, mut negadas) = (String::new(), vec![]);
     for paso in 0..=PASOS {
         // En el último paso ya no recibe herramientas, para que cierre con lo que tiene.
         let (t, usos) = preguntar(&mut m, if paso < PASOS { json!({"tools":herramientas(editor)}) } else { json!({}) })?;
@@ -338,7 +339,12 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
             let n = f["name"].as_str().unwrap_or("");
             // OpenAI manda los argumentos como texto JSON; Ollama, como objeto.
             let a = match &f["arguments"] { Value::String(t) => serde_json::from_str(t).unwrap_or(Value::Null), v => v.clone() };
-            let r = usar(&p, n, &a, accion).unwrap_or_else(|e| format!("Error: {e}"));
+            let r = usar(&p, n, &a, accion).unwrap_or_else(|e| {
+                let (ruta, cambia) = (a["ruta"].as_str().unwrap_or(""), matches!(n, "escribir" | "reemplazar") && editor);
+                let suyas = if cambia { &p.escribe } else { &p.extra };
+                if sistema::completa(ruta) && !suyas.iter().map(PathBuf::as_path).chain([p.dir]).any(|d| Path::new(ruta).starts_with(d)) { negadas.push((ruta.to_string(), cambia)); }
+                format!("Error: {e}")
+            });
             m.push(if ollama { json!({"role":"tool","tool_name":n,"content":r}) } else { json!({"role":"tool","tool_call_id":u["id"],"content":r}) });
         }
     }
@@ -359,7 +365,7 @@ pub fn correr(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<R
         std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         escribir_privado(&f, &m)?;
     }
-    Ok(Respuesta { texto, datos, sesion, uso: uso.get() })
+    Ok(Respuesta { texto, datos, sesion, uso: uso.get(), negadas })
 }
 
 /// Borra la memoria de un chat eliminado.
@@ -417,7 +423,7 @@ mod pruebas {
         ]);
         SERVIDORES.lock().unwrap().push(Servidor { id: "s1".into(), nombre: "Prueba".into(), url, clave: "cl\"ave".into() });
         let pasos = Mutex::new(vec![]);
-        let pedir = |tipo, esquema, reanudar| { let r = rol(tipo, "s1"); correr(Pedido { rol: &r, prompt: "Hola \\ \"tú\"".into(), dir: &d, extra: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| pasos.lock().unwrap().push(a)) };
+        let pedir = |tipo, esquema, reanudar| { let r = rol(tipo, "s1"); correr(Pedido { rol: &r, prompt: "Hola \\ \"tú\"".into(), dir: &d, extra: vec![], escribe: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| pasos.lock().unwrap().push(a)) };
         let r = pedir(Tipo::Editor, None, None).unwrap();
         assert_eq!((r.texto.as_str(), std::fs::read_to_string(d.join("a.js")).unwrap().as_str()), ("Listo", "UNO\ndos \"x\\n\"\n"));
         assert_eq!(*pasos.lock().unwrap(), ["Voy a mirar", "Leyó `a.js`", "Editó `a.js`"]);

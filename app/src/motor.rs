@@ -19,13 +19,15 @@ pub struct Pedido<'a> {
     pub dir: &'a Path,
     /// Otras carpetas que el agente puede leer, pero no cambiar.
     pub extra: Vec<PathBuf>,
+    /// De esas, las que la persona dejó cambiar. Solo valen para quien programa.
+    pub escribe: Vec<PathBuf>,
     pub imagenes: Vec<PathBuf>,
     pub esquema: Option<Value>,
     pub reanudar: Option<String>,
 }
 
 #[derive(Default, Debug)]
-pub struct Respuesta { pub texto: String, pub datos: Option<Value>, pub sesion: Option<String>, pub uso: Uso }
+pub struct Respuesta { pub texto: String, pub datos: Option<Value>, pub sesion: Option<String>, pub uso: Uso, /** Lo que intentó tocar sin permiso, y si era para escribir. */ pub negadas: Vec<(String, bool)> }
 
 /// Permite detener los procesos de un chat desde otro hilo.
 #[derive(Default)]
@@ -72,7 +74,7 @@ impl Motor for Agentes {
             for i in &p.imagenes { if let Some(d) = i.parent().filter(|d| !p.extra.iter().any(|e| e == d)) { p.extra.push(d.into()); } }
             if !p.imagenes.is_empty() && matches!(p.rol.motor.as_str(), "claude" | "gemini") { p.prompt += &format!("\n\nEstas imágenes acompañan el pedido. Ábrelas antes de responder:\n{}", p.imagenes.iter().map(|i| i.display().to_string()).collect::<Vec<_>>().join("\n")); }
         }
-        let (rol, dir, extra, esquema) = (p.rol, p.dir, p.extra.clone(), p.esquema.clone());
+        let (rol, dir, extra, escribe, esquema) = (p.rol, p.dir, p.extra.clone(), p.escribe.clone(), p.esquema.clone());
         // Sin formato pedido, el director a veces repite el de su mensaje anterior.
         let habitual = serde_json::json!({"required":["respuesta","encargo"]});
         let formato = esquema.clone().unwrap_or_else(|| habitual.clone());
@@ -84,7 +86,9 @@ impl Motor for Agentes {
             // Un turno cortado llega como si hubiera terminado bien, pero vacío.
             if r.texto.trim().is_empty() && r.sesion.is_some() {
                 let prompt = format!("Tu turno se cortó antes de terminar. {}Continúa el encargo desde donde quedó y, al final, resume lo que hiciste.", if rol.motor == "gemini" { format!("{SIN_TERMINAL} ") } else { String::new() });
-                r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
+                let negadas = r.negadas;
+                r = correr(Pedido { rol, prompt, dir, extra, escribe, imagenes: vec![], esquema, reanudar: r.sesion })?;
+                r.negadas.extend(negadas);
             }
             if let Some(t) = json_en(&r.texto, &habitual).and_then(|d| d["respuesta"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from)) { r.texto = t; }
             return if r.texto.trim().is_empty() { Err("Terminó sin responder. Prueba de nuevo o elige otro modelo.".into()) } else { Ok(r) };
@@ -93,7 +97,9 @@ impl Motor for Agentes {
         // A veces un agente termina sin entregar el formato pedido: se le pide una vez más en la misma sesión.
         if let (None, Some(_)) = (&r.datos, &r.sesion) {
             let prompt = "Terminaste sin entregar tu respuesta. Entrégala ahora en el formato pedido, según lo que ya averiguaste, sin usar más herramientas.".into();
-            r = correr(Pedido { rol, prompt, dir, extra, imagenes: vec![], esquema, reanudar: r.sesion })?;
+            let negadas = r.negadas;
+            r = correr(Pedido { rol, prompt, dir, extra, escribe, imagenes: vec![], esquema, reanudar: r.sesion })?;
+            r.negadas.extend(negadas);
             r.datos = r.datos.or_else(|| json_en(&r.texto, &formato));
         }
         Ok(r)
@@ -204,14 +210,16 @@ fn claude(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     let mut c = programa("claude");
     c.current_dir(p.dir)
         .args(["--print", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config", "--permission-prompts", "none"])
-        .args(["--tools", herramientas, "--permission-mode", modo, "--model", &p.rol.modelo])
+        .args(["--tools", herramientas, "--permission-mode", if p.escribe.is_empty() { modo } else { "dontAsk" }, "--model", &p.rol.modelo])
         .args(["--append-system-prompt", &format!("{} No puedes ejecutar comandos.", presentar(p.rol))]);
     // Sin las instrucciones ni skills personales: podrían traer datos que no deben salir a internet.
     if p.rol.tipo == Tipo::Consultor { c.args(["--safe-mode", "--allowedTools", herramientas]); }
     if let Some(e) = &p.rol.esfuerzo { c.args(["--effort", e]); }
     for d in &p.extra { c.arg("--add-dir").arg(d); }
     // Agregar una carpeta también permitiría editarla.
-    if p.rol.tipo.edita() && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| regla_de(d))); }
+    // Si hay otras donde sí puede, se nombra lo permitido y el resto queda negado: una prohibición alcanzaría también a la que está dentro de una de solo lectura.
+    if !p.escribe.is_empty() { c.arg("--allowedTools").arg(regla_de(&sistema::real(p.dir).unwrap_or(p.dir.into()))).args(p.escribe.iter().map(|d| regla_de(d))); }
+    else if p.rol.tipo.edita() && !p.extra.is_empty() { c.arg("--disallowedTools").args(p.extra.iter().map(|d| regla_de(d))); }
     if let Some(e) = &p.esquema { c.args(["--json-schema", &e.to_string()]); }
     if let Some(s) = &p.reanudar { c.args(["--resume", s]); }
     // Si NexoADE se abre desde Claude Code, el agente no debe creerse parte de esa sesión.
@@ -239,7 +247,8 @@ fn fin_claude(resultado: Option<Value>, err: &str) -> Result<Respuesta, String> 
     }
     let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
     let uso = Uso { entrada: n("input_tokens") + n("cache_creation_input_tokens"), cache: n("cache_read_input_tokens"), salida: n("output_tokens") };
-    Ok(Respuesta { texto, uso, sesion: v["session_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
+    let negadas = v["permission_denials"].as_array().into_iter().flatten().filter_map(|d| Some((d["tool_input"]["file_path"].as_str().or(d["tool_input"]["path"].as_str())?.to_string(), matches!(d["tool_name"].as_str(), Some("Edit" | "Write"))))).collect();
+    Ok(Respuesta { texto, uso, negadas, sesion: v["session_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
 }
 
 fn acciones_claude(v: &Value, dir: &Path) -> Vec<String> {
@@ -285,6 +294,7 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
         // Codex busca en internet si no se le dice lo contrario, y quien ve el proyecto no debe salir a la red.
         c.args(["-c", "web_search=\"disabled\""]);
     }
+    if !p.escribe.is_empty() { c.args(["-c", &format!("sandbox_workspace_write.writable_roots={}", serde_json::json!(p.escribe.iter().map(|d| sistema::texto(d)).collect::<Vec<_>>()))]); }
     if let Some(e) = &p.rol.esfuerzo { c.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]); }
     let archivo = p.esquema.as_ref().map(|e| { let f = std::env::temp_dir().join(unico()); std::fs::write(&f, e.to_string()).map(|_| f) }).transpose().map_err(|e| e.to_string())?;
     if let Some(f) = &archivo { c.arg("--output-schema").arg(f); }
@@ -300,6 +310,7 @@ fn codex(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respue
         Some("item.completed") => {
             let i = &v["item"];
             if i["type"] == "agent_message" { r.texto = i["text"].as_str().unwrap_or("").to_string(); }
+            if i["type"] == "file_change" && i["status"] == "failed" { r.negadas.extend(i["changes"].as_array().into_iter().flatten().filter_map(|c| Some((c["path"].as_str()?.to_string(), true)))); }
             acciones_codex(i, p.dir).into_iter().for_each(accion);
         }
         _ => {}
@@ -372,7 +383,10 @@ pub fn caja_base(p: &Pedido) -> Result<Command, String> {
     c.args(["--ro-bind", "/etc", "/etc", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
     c.args(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]).arg("--tmpfs").arg(&casa);
     // Antes que las demás: una carpeta que contenga al proyecto no debe dejarlo sin permiso de escritura.
-    for e in &p.extra { c.arg("--ro-bind").arg(e).arg(e); }
+    // Y entre ellas, primero la de afuera: la que está dentro conserva su propio permiso.
+    let mut extra: Vec<&PathBuf> = p.extra.iter().collect();
+    extra.sort_by_key(|e| e.components().count());
+    for e in extra { c.arg(if p.escribe.contains(e) { "--bind" } else { "--ro-bind" }).arg(e).arg(e); }
     Ok(c)
 }
 
@@ -424,7 +438,7 @@ fn gemini(p: Pedido, control: &Control, accion: &dyn Fn(String)) -> Result<Respu
     // Con sus propios modelos la entrada incluye lo que estaba en caché; con los demás viene aparte.
     let repetido = if p.rol.modelo.starts_with("gemini") { n("cache_read_tokens") } else { 0 };
     let uso = Uso { entrada: n("input_tokens").saturating_sub(repetido), cache: n("cache_read_tokens"), salida: n("output_tokens") };
-    Ok(Respuesta { uso, texto: v["response"].as_str().unwrap_or("").trim().to_string(), sesion: v["conversation_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
+    Ok(Respuesta { uso, negadas: vec![], texto: v["response"].as_str().unwrap_or("").trim().to_string(), sesion: v["conversation_id"].as_str().map(Into::into), datos: v.get("structured_output").filter(|d| !d.is_null()).cloned() })
 }
 
 fn accion_gemini(i: &Value, dir: &Path) -> String {
@@ -624,7 +638,7 @@ mod pruebas {
                 let rol = Rol { id: "x".into(), nombre: "Prueba".into(), color: "azul".into(), motor: v("NEXOADE_MOTOR"), modelo: v("NEXOADE_MODELO"), esfuerzo: Some("low".into()), tipo, activo: true, instrucciones: String::new() };
                 let esquema = json!({"type":"object","additionalProperties":false,"required":["archivo_existe","se_pidio_antes"],"properties":{"archivo_existe":{"type":"boolean","description":"Si n.txt existe ahora en la carpeta"},"se_pidio_antes":{"type":"boolean","description":"Si en un mensaje anterior se pidió crear n.txt"}}});
                 // Como en la app: solo quien revisa responde con un formato fijo.
-                let pedir = |prompt: &str, esquema, reanudar| Agentes.correr(Pedido { rol: &rol, prompt: prompt.into(), dir: &dir, extra: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| println!("{tipo:?}: {a}")).unwrap();
+                let pedir = |prompt: &str, esquema, reanudar| Agentes.correr(Pedido { rol: &rol, prompt: prompt.into(), dir: &dir, extra: vec![], escribe: vec![], imagenes: vec![], esquema, reanudar }, &Control::default(), &|a| println!("{tipo:?}: {a}")).unwrap();
                 let editor = tipo == Tipo::Editor;
                 let r = pedir("Crea el archivo n.txt con el texto x en esta carpeta, con cualquier herramienta que tengas. Al final indica si quedó creado.", (!editor).then(|| esquema.clone()), None);
                 println!("{tipo:?}: {r:?}");

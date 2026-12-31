@@ -5,7 +5,7 @@ let ultimoSonido=0;
 // Varios chats pueden terminar juntos: basta con un sonido.
 function sonarFin(atencion){const t=performance.now();if(t-ultimoSonido<1500)return;ultimoSonido=t;invoke('sonar',{atencion}).catch(console.error)}
 function avisarFin(antes,m){if(antes?.estado!=='viva'||m.estado==='viva')return;if(detenidos.delete(m.id))return;
-  const u=m.mensajes.at(-1),espera=u?.sin_commit||u?.entrevista?.preguntas?.length||m.mensajes.slice(m.mensajes.findLastIndex(x=>x.rol==='yo')+1).some(x=>x.acceso?.length),falla=m.estado==='error',a=avisos();
+  const u=m.mensajes.at(-1),espera=u?.sin_commit||u?.entrevista?.preguntas?.length||m.mensajes.slice(m.mensajes.findLastIndex(x=>x.rol==='yo')+1).some(pideCarpetas),falla=m.estado==='error',a=avisos();
   if(a.sonido)sonarFin(!!(falla||espera));
   if(a.notificacion&&!document.hasFocus())invoke('notificar',{id:m.id,titulo:falla?'El equipo se detuvo por un problema':espera?'El equipo espera tu respuesta':m.observaciones?'El equipo terminó, con observaciones':'El equipo terminó',texto:`${nombreChat(m).slice(0,120)}\n${nombreDe(m.repo)}`}).catch(console.error)}
 function ajustesAvisos(){const falla=h('p',{className:'peligro',role:'alert',hidden:true}),probar=f=>()=>{falla.hidden=true;f().catch(e=>{falla.textContent=String(e?.message||e);falla.hidden=false})};

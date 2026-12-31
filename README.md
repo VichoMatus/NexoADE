@@ -37,7 +37,7 @@ El video usa la interfaz real con datos de ejemplo. Parte en silencio: activa el
 - **Fotos de tu app web:** si indicas cómo abrirla, el Probador le saca fotos en tamaño computador y celular después de cada cambio, y lo devuelve si algo se ve mal. Usa un navegador oculto (Chrome, Chromium, Brave o Edge), nunca tu pantalla.
 - **Archivos en el chat:** pega, arrastra o adjunta imágenes, PDF, Word, Excel, PowerPoint, texto o código para que el equipo los vea.
 - **Dictado:** habla y el texto aparece en el mensaje. Se transcribe en tu computador, sin cuenta ni tokens.
-- **Carpetas extra:** da acceso de solo lectura a otras carpetas. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.
+- **Carpetas extra:** el equipo te pide permiso para leer o cambiar algo fuera del proyecto, y tú decides en cada carpeta. Si nombras una ruta que el equipo no puede ver, NexoADE te avisa antes de enviar.
 - **Uso de los modelos:** cuánto queda de los límites de Claude, Codex y Antigravity, y cuántos tokens usó cada modelo en NexoADE.
 - **Commits y ramas:** ve cómo quedará un commit antes de guardarlo y recorre la historia del proyecto en un árbol.
 - **Git y terminal:** cambia de rama y usa la terminal sin salir de la app, con varias pestañas por proyecto.
