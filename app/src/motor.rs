@@ -596,7 +596,8 @@ mod pruebas {
             assert!(consultar(p, &["--version"]).is_ok_and(|v| v.contains('.')), "{p}");
             println!("{:?}", catalogo(p)[0].falta);
         }
-        let base = std::env::temp_dir().join(format!("nexoade-limite-{}", std::process::id()));
+        // No en la temporal: ahí Codex deja escribir siempre.
+        let base = sistema::casa().unwrap().join(format!("nexoade-limite-{}", std::process::id()));
         let d = base.join("proyecto");
         std::fs::create_dir_all(&d).unwrap();
         let probar = |modo: &str, donde: &Path| {
