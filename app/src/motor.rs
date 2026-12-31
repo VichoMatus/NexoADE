@@ -586,6 +586,30 @@ mod pruebas {
     }
 
     /// Gasta uso real: comprueba que quien solo revisa no pueda escribir, y que quien edita sí. NEXOADE_MOTOR=gemini NEXOADE_MODELO=... NEXOADE_DIR=...
+    /// Necesita los dos programas instalados, pero no una sesión.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn los_encuentra_y_codex_no_sale_de_la_carpeta() {
+        for p in ["claude", "codex"] {
+            println!("{p}: {:?} {:?} {:?}", en_path(p), sistema::programa(p).get_program(), consultar(p, &["--version"]));
+            assert!(consultar(p, &["--version"]).is_ok_and(|v| v.contains('.')), "{p}");
+            println!("{:?}", catalogo(p)[0].falta);
+        }
+        let base = std::env::temp_dir().join(format!("nexoade-limite-{}", std::process::id()));
+        let d = base.join("proyecto");
+        std::fs::create_dir_all(&d).unwrap();
+        let probar = |modo: &str, donde: &Path| {
+            let o = sistema::programa("codex").arg("sandbox").args(["-c", &format!("sandbox_mode=\"{modo}\""), "-c", "windows.sandbox=\"unelevated\"", "--", "cmd.exe", "/d", "/c", "copy", "nul"]).arg(donde).current_dir(&d).stdin(Stdio::null()).output().unwrap();
+            println!("{modo} {} {:?} {} {}", donde.display(), o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            donde.exists()
+        };
+        let (casa, r) = (sistema::casa().unwrap().join("nexoade-fuera.txt"), [d.join("a.txt"), base.join("b.txt"), d.join("c.txt")]);
+        let v = [probar("workspace-write", &r[0]), probar("workspace-write", &r[1]), probar("workspace-write", &casa), probar("read-only", &r[2])];
+        let _ = (std::fs::remove_file(casa), std::fs::remove_dir_all(base));
+        assert_eq!(v, [true, false, false, false], "escribe en el proyecto, fuera, en la carpeta personal y en solo lectura");
+    }
+
     #[test]
     #[ignore]
     fn permisos_reales() {

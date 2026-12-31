@@ -61,6 +61,12 @@ jobs:
           if ($p.HasExited) { throw "La app se cerró sola con el código $($p.ExitCode)" }
           "Ventana: $((Get-Process -Id $p.Id).MainWindowTitle)"
           Stop-Process -Id $p.Id
+      - name: Encontrar Claude y Codex, y comprobar el límite de Codex
+        if: ${{ !cancelled() && github.ref_name == 'feat/windows' }}
+        working-directory: app
+        run: |
+          npm install --global --no-fund --no-audit @anthropic-ai/claude-code @openai/codex
+          cargo test --release --locked -- --ignored --nocapture los_encuentra
       - uses: actions/upload-artifact@v4
         if: always()
         with:

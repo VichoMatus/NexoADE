@@ -1779,8 +1779,9 @@ mod pruebas {
         assert_eq!(c.pedidos("Sin pedidos.\nAcceso: denegado".into()), ("Sin pedidos.\nAcceso: denegado".into(), vec![]));
         // Lo que ya puede leer no se pide, y lo privado no se ofrece.
         assert_eq!(c.pedidos(format!("Voy\nAcceso: {}", repo.display())).1, Vec::<String>::new());
-        let (t, v) = c.pedidos("Voy\nAcceso: ~/.ssh\nAcceso: /\nAcceso: ~".into());
-        assert!(v.is_empty() && t.contains("Pidió ver `/`"), "{t}");
+        let raiz = if cfg!(windows) { "C:/" } else { "/" };
+        let (t, v) = c.pedidos(format!("Voy\nAcceso: ~/.ssh\nAcceso: {raiz}\nAcceso: ~"));
+        assert!(v.is_empty() && t.contains(&format!("Pidió ver `{raiz}`")), "{t}");
         c.cambiar(|m| m.proyecto.carpetas = vec![o.clone()]);
         assert!(c.pedidos(format!("Acceso: {o}")).1.is_empty());
         std::fs::remove_dir_all(otra.parent().unwrap()).unwrap();
